@@ -1,0 +1,616 @@
+import { inflateRawSync } from "zlib";
+
+/**
+ * One cell of a sheet. A string cell holds its text. A number cell holds its
+ * number. A date cell holds a calendar day, "2026-12-15": a number cell whose
+ * style is a date format, read as an Excel serial date. An empty cell is null.
+ */
+export type Cell =
+  | { type: "string"; value: string }
+  | { type: "number"; value: number }
+  | { type: "date"; value: string }
+  | null;
+
+/**
+ * A sheet as rows of cells. rows[0] is row 1 of the sheet and a row's [0] is
+ * column A. A row the file leaves out is an empty array, and a cell it leaves
+ * out is null, so a row number and a column letter always find the same cell.
+ */
+export interface Sheet {
+  name: string;
+  rows: Cell[][];
+}
+
+/** The sheets of an .xlsx file, in the order of the workbook's tabs. */
+export interface Workbook {
+  sheets: Sheet[];
+}
+
+/** The sheet with a name, or undefined when the workbook has none. */
+export function sheetNamed(workbook: Workbook, name: string): Sheet | undefined {
+  return workbook.sheets.find((sheet) => sheet.name === name);
+}
+
+/** The cell as text: a string as it is, a number or a date written out, "" when empty. */
+export function cellText(cell: Cell | undefined): string {
+  if (!cell) {
+    return "";
+  }
+
+  return String(cell.value);
+}
+
+/** The number of a number cell, or of a string cell that holds one such as "1,250.00". 0 otherwise. */
+export function cellNumber(cell: Cell | undefined): number {
+  if (!cell || cell.type === "date") {
+    return 0;
+  }
+
+  if (cell.type === "number") {
+    return cell.value;
+  }
+
+  const parsed = Number(cell.value.replace(/[$,\s]/g, ""));
+
+  if (Number.isNaN(parsed)) {
+    return 0;
+  }
+
+  return parsed;
+}
+
+/** A cell that holds dollars, as whole cents. */
+export function cellCents(cell: Cell | undefined): number {
+  return Math.round(cellNumber(cell) * 100);
+}
+
+/* A file inside the zip, as the central directory lists it. */
+interface ZipEntry {
+  method: number;
+  compressedSize: number;
+  headerOffset: number;
+}
+
+const END_OF_DIRECTORY = 0x06054b50;
+const DIRECTORY_ENTRY = 0x02014b50;
+const LOCAL_HEADER = 0x04034b50;
+
+/*
+ * Reads the zip's central directory: the list at the end of the file that
+ * names every file in it and where its bytes start.
+ */
+function readDirectory(view: DataView, bytes: Uint8Array): Map<string, ZipEntry> {
+  let end = -1;
+
+  /* The end record is the last 22 bytes, or earlier when the zip has a comment. */
+  for (let at = bytes.length - 22; at >= 0; at--) {
+    if (view.getUint32(at, true) === END_OF_DIRECTORY) {
+      end = at;
+      break;
+    }
+  }
+
+  if (end < 0) {
+    throw new Error("The file is not an .xlsx file: it is not a zip archive.");
+  }
+
+  const count = view.getUint16(end + 10, true);
+  const entries = new Map<string, ZipEntry>();
+  const decoder = new TextDecoder();
+  let at = view.getUint32(end + 16, true);
+
+  for (let index = 0; index < count; index++) {
+    if (at + 46 > bytes.length || view.getUint32(at, true) !== DIRECTORY_ENTRY) {
+      throw new Error("The file is not an .xlsx file: its zip directory is damaged.");
+    }
+
+    const nameLength = view.getUint16(at + 28, true);
+    const extraLength = view.getUint16(at + 30, true);
+    const commentLength = view.getUint16(at + 32, true);
+    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+
+    entries.set(name, {
+      method: view.getUint16(at + 10, true),
+      compressedSize: view.getUint32(at + 20, true),
+      headerOffset: view.getUint32(at + 42, true),
+    });
+
+    at += 46 + nameLength + extraLength + commentLength;
+  }
+
+  return entries;
+}
+
+/* The files of a zip archive, each unzipped to text when it is asked for. */
+class Zip {
+  private view: DataView;
+  private entries: Map<string, ZipEntry>;
+
+  constructor(private bytes: Uint8Array) {
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    this.entries = readDirectory(this.view, bytes);
+  }
+
+  has(name: string): boolean {
+    return this.entries.has(name);
+  }
+
+  text(name: string): string {
+    const entry = this.entries.get(name);
+
+    if (!entry) {
+      throw new Error(`The file is not an .xlsx file: it has no ${name}.`);
+    }
+
+    const at = entry.headerOffset;
+
+    if (at + 30 > this.bytes.length || this.view.getUint32(at, true) !== LOCAL_HEADER) {
+      throw new Error("The file is not an .xlsx file: its zip archive is damaged.");
+    }
+
+    /* The local header repeats the name and has its own extra field, then the data. */
+    const start = at + 30 + this.view.getUint16(at + 26, true) + this.view.getUint16(at + 28, true);
+    const data = this.bytes.subarray(start, start + entry.compressedSize);
+
+    if (entry.method === 0) {
+      return new TextDecoder().decode(data);
+    }
+
+    if (entry.method !== 8) {
+      throw new Error(`The file is not an .xlsx file: ${name} uses a compression this reader does not know.`);
+    }
+
+    return new TextDecoder().decode(inflateRawSync(data));
+  }
+}
+
+/* One tag of an XML document, or the text between two tags. */
+interface XmlToken {
+  kind: "open" | "close" | "text";
+
+  /* The tag's name without a namespace prefix. For text, the decoded text. */
+  name: string;
+  attributes: string;
+  selfClosing: boolean;
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+};
+
+function decodeEntities(text: string): string {
+  if (!text.includes("&")) {
+    return text;
+  }
+
+  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (whole, name: string) => {
+    if (name.startsWith("#x")) {
+      return String.fromCodePoint(parseInt(name.slice(2), 16));
+    }
+
+    if (name.startsWith("#")) {
+      return String.fromCodePoint(parseInt(name.slice(1), 10));
+    }
+
+    return ENTITIES[name] ?? whole;
+  });
+}
+
+/* Walks an XML document tag by tag. Declarations and comments are skipped. */
+function* tokens(xml: string): Generator<XmlToken> {
+  const pattern = /<([^>]*)>|([^<]+)/g;
+  let match = pattern.exec(xml);
+
+  while (match) {
+    const tag = match[1];
+
+    if (tag === undefined) {
+      yield { kind: "text", name: decodeEntities(match[2]), attributes: "", selfClosing: false };
+    }
+    else if (tag.startsWith("/")) {
+      yield { kind: "close", name: localName(tag.slice(1)), attributes: "", selfClosing: false };
+    }
+    else if (!tag.startsWith("?") && !tag.startsWith("!")) {
+      const selfClosing = tag.endsWith("/");
+      const body = selfClosing ? tag.slice(0, -1) : tag;
+      const space = body.search(/\s/);
+      const name = space < 0 ? body : body.slice(0, space);
+
+      yield {
+        kind: "open",
+        name: localName(name),
+        attributes: space < 0 ? "" : body.slice(space),
+        selfClosing,
+      };
+    }
+
+    match = pattern.exec(xml);
+  }
+}
+
+function localName(name: string): string {
+  const colon = name.indexOf(":");
+
+  return (colon < 0 ? name : name.slice(colon + 1)).trim();
+}
+
+/* The value of one attribute of a tag, or undefined. The name may carry a prefix, as in r:id. */
+function attribute(attributes: string, name: string): string | undefined {
+  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attributes);
+
+  if (!match) {
+    return undefined;
+  }
+
+  return decodeEntities(match[1] ?? match[2]);
+}
+
+/* xl/sharedStrings.xml: the strings that cells refer to by their position. */
+function readSharedStrings(xml: string): string[] {
+  const strings: string[] = [];
+  let current = "";
+  let inText = false;
+  let phonetic = 0;
+
+  for (const token of tokens(xml)) {
+    if (token.kind === "open") {
+      if (token.name === "si") {
+        current = "";
+
+        if (token.selfClosing) {
+          strings.push("");
+        }
+      }
+      else if (token.name === "rPh" && !token.selfClosing) {
+        /* A phonetic reading of the text, which is not part of the string. */
+        phonetic++;
+      }
+      else if (token.name === "t" && !token.selfClosing) {
+        inText = true;
+      }
+    }
+    else if (token.kind === "close") {
+      if (token.name === "si") {
+        strings.push(current);
+      }
+      else if (token.name === "rPh") {
+        phonetic--;
+      }
+      else if (token.name === "t") {
+        inText = false;
+      }
+    }
+    else if (inText && phonetic === 0) {
+      current += token.name;
+    }
+  }
+
+  return strings;
+}
+
+/* The number formats Excel builds in that show a date or a time. */
+function isBuiltInDateFormat(id: number): boolean {
+  return (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47) || (id >= 50 && id <= 58);
+}
+
+/*
+ * Whether a custom format code shows a date. Text in quotes, colours and
+ * currency in brackets, and the characters after _ * and \ are not part of
+ * the pattern, so they are taken out before looking for a date letter.
+ */
+function isDateFormatCode(code: string): boolean {
+  const pattern = code
+    .replace(/"[^"]*"/g, "")
+    .replace(/\[[^\]]*\]/g, "")
+    .replace(/[_*\\]./g, "");
+
+  return /[dmyhs]/i.test(pattern);
+}
+
+/* xl/styles.xml: for each cell style, whether its number format is a date. */
+function readDateStyles(xml: string): boolean[] {
+  const customDates = new Map<number, boolean>();
+  const styles: boolean[] = [];
+  let inCellXfs = false;
+
+  for (const token of tokens(xml)) {
+    if (token.kind === "open" && token.name === "numFmt") {
+      const id = Number(attribute(token.attributes, "numFmtId"));
+
+      customDates.set(id, isDateFormatCode(attribute(token.attributes, "formatCode") ?? ""));
+    }
+    else if (token.kind === "open" && token.name === "cellXfs") {
+      inCellXfs = !token.selfClosing;
+    }
+    else if (token.kind === "close" && token.name === "cellXfs") {
+      inCellXfs = false;
+    }
+    else if (token.kind === "open" && token.name === "xf" && inCellXfs) {
+      const id = Number(attribute(token.attributes, "numFmtId") ?? "0");
+
+      styles.push(customDates.get(id) ?? isBuiltInDateFormat(id));
+    }
+  }
+
+  return styles;
+}
+
+const DAY_MS = 86400000;
+
+/**
+ * The calendar day of an Excel serial date, as "2026-12-15". In the 1900
+ * system day 1 is 1900-01-01 and day 60 is 1900-02-29, a day that never
+ * existed, so every serial after it is one more than the true day count.
+ * A workbook in the 1904 system counts days from 1904-01-01.
+ */
+export function serialToDay(serial: number, date1904: boolean = false): string {
+  const whole = Math.floor(serial);
+
+  if (date1904) {
+    return new Date(Date.UTC(1904, 0, 1) + whole * DAY_MS).toISOString().slice(0, 10);
+  }
+
+  if (whole === 60) {
+    return "1900-02-29";
+  }
+
+  const epoch = whole < 60 ? Date.UTC(1899, 11, 31) : Date.UTC(1899, 11, 30);
+
+  return new Date(epoch + whole * DAY_MS).toISOString().slice(0, 10);
+}
+
+/* The column of a cell reference such as "AB12", counted from 0 for A. */
+function columnIndex(reference: string): number {
+  let column = 0;
+
+  for (let at = 0; at < reference.length; at++) {
+    const code = reference.charCodeAt(at) & ~32;
+
+    if (code < 65 || code > 90) {
+      break;
+    }
+
+    column = column * 26 + (code - 64);
+  }
+
+  return column - 1;
+}
+
+interface SheetContext {
+  sharedStrings: string[];
+  dateStyles: boolean[];
+  date1904: boolean;
+}
+
+/* The typed cell for a cell's type attribute, style and text. */
+function toCell(type: string, style: number, text: string, context: SheetContext): Cell {
+  if (type === "s") {
+    return { type: "string", value: context.sharedStrings[Number(text)] ?? "" };
+  }
+
+  if (type === "inlineStr" || type === "str" || type === "e") {
+    return { type: "string", value: text };
+  }
+
+  if (type === "b") {
+    return { type: "string", value: text === "1" ? "TRUE" : "FALSE" };
+  }
+
+  if (type === "d") {
+    return { type: "date", value: text.slice(0, 10) };
+  }
+
+  if (text === "") {
+    return null;
+  }
+
+  const value = Number(text);
+
+  if (Number.isNaN(value)) {
+    return { type: "string", value: text };
+  }
+
+  if (context.dateStyles[style]) {
+    return { type: "date", value: serialToDay(value, context.date1904) };
+  }
+
+  return { type: "number", value };
+}
+
+/* One worksheet's XML as rows of typed cells. */
+function readSheet(xml: string, context: SheetContext): Cell[][] {
+  const rows: Cell[][] = [];
+  let row: Cell[] = [];
+  let rowNumber = 0;
+  let column = -1;
+  let type = "";
+  let style = 0;
+  let text = "";
+  let inCell = false;
+
+  /* v holds a cell's value and t the text of an inline string. */
+  let inValue = false;
+
+  for (const token of tokens(xml)) {
+    if (token.kind === "open") {
+      if (token.name === "row") {
+        const r = Number(attribute(token.attributes, "r") ?? rowNumber + 1);
+
+        rowNumber = r;
+        row = [];
+        column = -1;
+
+        while (rows.length < rowNumber - 1) {
+          rows.push([]);
+        }
+
+        if (token.selfClosing) {
+          rows.push(row);
+        }
+      }
+      else if (token.name === "c") {
+        const reference = attribute(token.attributes, "r");
+
+        column = reference ? columnIndex(reference) : column + 1;
+        type = attribute(token.attributes, "t") ?? "";
+        style = Number(attribute(token.attributes, "s") ?? "0");
+        text = "";
+        inCell = !token.selfClosing;
+      }
+      else if (inCell && (token.name === "v" || token.name === "t") && !token.selfClosing) {
+        inValue = true;
+      }
+    }
+    else if (token.kind === "close") {
+      if (token.name === "row") {
+        rows.push(row);
+      }
+      else if (token.name === "c") {
+        while (row.length < column) {
+          row.push(null);
+        }
+
+        row[column] = toCell(type, style, text, context);
+        inCell = false;
+      }
+      else if (token.name === "v" || token.name === "t") {
+        inValue = false;
+      }
+    }
+    else if (inValue) {
+      text += token.name;
+    }
+  }
+
+  return rows;
+}
+
+/* The path inside the zip that a relationship target names, from the xl folder. */
+function partPath(target: string): string {
+  if (target.startsWith("/")) {
+    return target.slice(1);
+  }
+
+  return `xl/${target}`;
+}
+
+/**
+ * Reads an .xlsx file into its sheets. An .xlsx file is a zip archive of XML
+ * files: the workbook lists the sheets, the shared strings hold the text of
+ * string cells, and the styles say which number cells are dates. It is
+ * unzipped with Node's zlib, so it runs on the server only.
+ *
+ * It throws an Error that says what is wrong when the bytes are not an .xlsx
+ * file.
+ *
+ * @server
+ */
+export function readWorkbook(bytes: Uint8Array): Workbook {
+  const zip = new Zip(bytes);
+  const workbookXml = zip.text("xl/workbook.xml");
+  const targets = new Map<string, string>();
+
+  for (const token of tokens(zip.text("xl/_rels/workbook.xml.rels"))) {
+    if (token.kind === "open" && token.name === "Relationship") {
+      targets.set(attribute(token.attributes, "Id") ?? "", attribute(token.attributes, "Target") ?? "");
+    }
+  }
+
+  const context: SheetContext = {
+    sharedStrings: zip.has("xl/sharedStrings.xml") ? readSharedStrings(zip.text("xl/sharedStrings.xml")) : [],
+    dateStyles: zip.has("xl/styles.xml") ? readDateStyles(zip.text("xl/styles.xml")) : [],
+    date1904: false,
+  };
+
+  const listed: { name: string; target: string }[] = [];
+
+  for (const token of tokens(workbookXml)) {
+    if (token.kind !== "open") {
+      continue;
+    }
+
+    if (token.name === "workbookPr") {
+      const date1904 = attribute(token.attributes, "date1904");
+
+      context.date1904 = date1904 === "1" || date1904 === "true";
+    }
+    else if (token.name === "sheet") {
+      const target = targets.get(attribute(token.attributes, "r:id") ?? "");
+
+      if (target) {
+        listed.push({ name: attribute(token.attributes, "name") ?? "", target });
+      }
+    }
+  }
+
+  return {
+    sheets: listed.map((sheet) => {
+      return { name: sheet.name, rows: readSheet(zip.text(partPath(sheet.target)), context) };
+    }),
+  };
+}
+
+/**
+ * Reads CSV text into rows of fields. A field in double quotes may hold
+ * commas, line breaks and a doubled quote for one quote. Lines end with a
+ * line feed, with or without a carriage return before it. A blank line is
+ * left out.
+ */
+export function readCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  let at = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+
+  function endRow(): void {
+    row.push(field);
+    field = "";
+
+    if (row.length > 1 || row[0] !== "") {
+      rows.push(row);
+    }
+
+    row = [];
+  }
+
+  for (; at < text.length; at++) {
+    const char = text[at];
+
+    if (quoted) {
+      if (char !== '"') {
+        field += char;
+      }
+      else if (text[at + 1] === '"') {
+        field += '"';
+        at++;
+      }
+      else {
+        quoted = false;
+      }
+    }
+    else if (char === '"') {
+      quoted = true;
+    }
+    else if (char === ",") {
+      row.push(field);
+      field = "";
+    }
+    else if (char === "\n") {
+      endRow();
+    }
+    else if (char !== "\r") {
+      field += char;
+    }
+  }
+
+  if (field !== "" || row.length > 0) {
+    endRow();
+  }
+
+  return rows;
+}

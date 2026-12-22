@@ -14,14 +14,6 @@
   resolve: {
     imports: {
       "#config": "./config.jsoc",
-      "#zlib": {
-        browser: "./src/empty.browser.ts",
-        default: "zlib",
-      },
-      "#crypto": {
-        browser: "./src/empty.browser.ts",
-        default: "crypto",
-      },
     },
 
     exports: {

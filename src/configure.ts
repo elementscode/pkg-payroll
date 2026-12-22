@@ -1,0 +1,94 @@
+import { Debit, PayRun, PayrollProvider } from "./models";
+
+/**
+ * Plain values from the app's config.jsoc, passed as `config.payroll`.
+ */
+export interface PayrollOptions {
+  /** The path the app mounts `router` at. Links in the pages start with it. */
+  path?: string;
+
+  /**
+   * A bank debit matches a pay run when it posted within this many days of
+   * the run's pay date, before or after.
+   */
+  matchWindowDays?: number;
+}
+
+/**
+ * Values and functions the app passes to payroll. `providers` is the list of
+ * provider readers: they are values with functions, so they are passed here
+ * and not in the options, which stay plain config values. A name starting
+ * with `on` is an event payroll reports. A plain verb is a function the app
+ * supplies.
+ */
+export interface PayrollHooks {
+  /**
+   * The provider readers, each exported by a provider package:
+   * `providers: [adp.provider, gusto.provider]`. A dropped file goes to the
+   * first one whose `recognizes` returns true.
+   */
+  providers?: PayrollProvider[];
+
+  /**
+   * Called once for each pay run ever imported, inside the `db.tx()` that
+   * inserts it, so the app posts the run's journal entry in the same
+   * transaction. A throw rolls back the pay run and the rest of its file.
+   */
+  onPayRun?: (payRun: PayRun) => void | Promise<void>;
+
+  /**
+   * Called when a pay run is matched, once for each bank debit of the match,
+   * inside the `db.tx()` that records it.
+   */
+  onMatched?: (payRun: PayRun, debit: Debit) => void | Promise<void>;
+
+  /**
+   * Decides whether the current session may use payroll. It throws to
+   * refuse. Every page and every `@rpc` function of payroll calls it first.
+   * With no `authorize` passed, they refuse.
+   */
+  authorize?: () => void;
+}
+
+const DEFAULTS: Required<PayrollOptions> = {
+  path: "/payroll",
+  matchWindowDays: 5,
+};
+
+let options: Required<PayrollOptions> = DEFAULTS;
+
+let hooks: PayrollHooks = {};
+
+/**
+ * Sets payroll's options and hooks. Call it in the app's index.ts before
+ * `app.start(config)`.
+ *
+ * @server
+ */
+export function configure(opts?: PayrollOptions, fns?: PayrollHooks): void {
+  options = { ...DEFAULTS, ...opts };
+  hooks = { ...fns };
+}
+
+/** @server */
+export function payrollOptions(): Required<PayrollOptions> {
+  return options;
+}
+
+/** @server */
+export function payrollHooks(): PayrollHooks {
+  return hooks;
+}
+
+/**
+ * Throws unless the app's `authorize` hook allows the current session.
+ *
+ * @server
+ */
+export function authorize(): void {
+  if (!hooks.authorize) {
+    throw new Error("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");
+  }
+
+  hooks.authorize();
+}
