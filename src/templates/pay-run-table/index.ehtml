@@ -1,4 +1,4 @@
-import "../payroll-view/style.css";
+import "../payroll.css";
 import { Badge } from "@elements/ui/badge";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { PayRun, PayRunYear, money } from "../../models";

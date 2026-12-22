@@ -1,7 +1,7 @@
 import { test, equal } from "@elements/app";
 import { configure } from "./configure";
-import { payrollData } from "./pages";
-import PayrollPage from "./pages/payroll/template";
+import { payrollData } from "./pages/payroll";
+import { Payroll } from "./pages/payroll/template";
 import { importFiles, reportDebit } from "./services";
 import { MARCH_14, MARCH_31, acme, acmeFile } from "./testing";
 
@@ -18,8 +18,9 @@ test("payroll page", () => {
     ]);
 
     const data = payrollData(report);
-    const page = new PayrollPage(data).toHtml();
+    const page = new Payroll({ data }).toHtml();
 
+    equal(data.title, "Payroll");
     equal(data.path, "/pay");
     equal(data.providers, ["acme"]);
     equal(data.years.some((year) => year.year === 2031), true);

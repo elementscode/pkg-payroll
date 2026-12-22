@@ -1,8 +1,8 @@
-import "../payroll-view/style.css";
+import "../payroll.css";
 import { File } from "@elements/app";
 import { Alert } from "@elements/ui/alert";
 import { FileUpload } from "@elements/ui/file-upload";
-import { ImportReport, PayrollViewData } from "../../models";
+import { ImportReport, PayrollData } from "../../models";
 import { importDropped } from "../../rpc";
 import { ImportReportList } from "../import-report";
 
@@ -12,7 +12,7 @@ interface DropState {
 }
 
 /* Imports the files as soon as they are dropped or picked, then empties the list. */
-async function onAccept(accepted: File[], drop: DropState, onImported: (data: PayrollViewData) => void) {
+async function onAccept(accepted: File[], drop: DropState, onImported: (data: PayrollData) => void) {
   drop.error = "";
 
   try {
@@ -34,7 +34,7 @@ async function onAccept(accepted: File[], drop: DropState, onImported: (data: Pa
  */
 <PayrollDrop (
   report?: ImportReport,
-  onImported: (data: PayrollViewData) => void = () => {},
+  onImported: (data: PayrollData) => void = () => {},
   private drop: DropState = {
     files: [],
     error: "",

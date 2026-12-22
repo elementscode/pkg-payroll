@@ -1,20 +1,48 @@
-import { ImportReport, PayRunYear, Unmatched } from "../../models";
-import { PayrollView } from "../../templates/payroll-view";
+import "../../templates/payroll.css";
+import { PayRunTable } from "../../templates/pay-run-table";
+import { PayrollDrop } from "../../templates/payroll-drop";
+import { UnmatchedLists } from "../../templates/unmatched-lists";
+import type { PayrollData } from "./index";
 
-<html lang="en" class="page-payroll" (
-  path: string,
-  providers: string[],
-  years: PayRunYear[],
-  unmatched: Unmatched,
-  report?: ImportReport,
+interface PayrollState {
+  data: PayrollData;
+}
+
+/**
+ * The payroll page: the one drop area with what the last drop did, the pay
+ * runs by year with totals, and the unmatched lists. `data` is what the
+ * page's `load` returns. A drop replaces it with what `importDropped`
+ * returns.
+ */
+<Payroll (
+  data: PayrollData,
+  private state: PayrollState = { data },
 )>
-  <head>
-    <title>Payroll</title>
-    <meta name="description" content="Import payroll files and match each pay run to its bank debit.">
-  </head>
-  <body>
-    <main class="container">
-      <PayrollView {path} {providers} {years} {unmatched} {report} />
-    </main>
-  </body>
-</html>
+  <div class="stack is-xl payroll-page">
+    <header class="stack is-xs">
+      <p class="eyebrow">Payroll</p>
+      <h1>Pay runs</h1>
+      <p class="lede">Drop the files you download from your payroll provider. Each pay run is read from the file and matched to its bank debit.</p>
+    </header>
+
+    <section class="stack is-md">
+      <h2>Import payroll files</h2>
+      <PayrollDrop report={state.data.report} onImported={(fresh) => state.data = fresh} />
+    </section>
+
+    <section class="stack is-md">
+      <h2>Pay runs by year</h2>
+      <p e:if={state.data.years.length === 0} class="payroll-muted">No pay run is imported yet.</p>
+
+      <section e:for={year of state.data.years} class="stack is-sm">
+        <h3>{year.year}</h3>
+        <PayRunTable {year} />
+      </section>
+    </section>
+
+    <section class="stack is-md">
+      <h2>Not matched</h2>
+      <UnmatchedLists unmatched={state.data.unmatched} />
+    </section>
+  </div>
+</Payroll>

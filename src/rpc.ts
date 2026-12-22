@@ -1,7 +1,7 @@
 import { File } from "@elements/app";
 import { authorize } from "./configure";
-import { PayrollAction, PayrollViewData } from "./models";
-import { payrollData } from "./pages";
+import { PayrollAction } from "./models";
+import { PayrollData, payrollData } from "./pages/payroll";
 import { importFiles } from "./services";
 
 /**
@@ -10,7 +10,7 @@ import { importFiles } from "./services";
  *
  * @rpc
  */
-export async function importDropped(files: File[]): Promise<PayrollViewData> {
+export async function importDropped(files: File[]): Promise<PayrollData> {
   authorize(PayrollAction.Import);
 
   const report = await importFiles(files.map((file) => {

@@ -29,7 +29,7 @@ from the bank for the run).
 configure(opts?: PayrollOptions, hooks?: PayrollHooks): void
 
 interface PayrollOptions {
-  path?: string;             // where the app mounts the router, default "/payroll"
+  path?: string;             // the path the app routes the payroll page at, default "/payroll"
   matchWindowDays?: number;  // default 5
 }
 
@@ -65,8 +65,8 @@ with its action as its first statement.
 
 | Action | Allows | Functions that pass it |
 |---|---|---|
-| `PayrollAction.Read` | Open the payroll page and read the pay runs and the unmatched lists. | `payrollPage` |
-| `PayrollAction.Import` | Import dropped payroll files, which stores their pay runs. | `importDropped`, the `@rpc` function the drop area of `PayrollView` calls |
+| `PayrollAction.Read` | Open the payroll page and read the pay runs and the unmatched lists. | `load` of the payroll page |
+| `PayrollAction.Import` | Import dropped payroll files, which stores their pay runs. | `importDropped`, the `@rpc` function `PayrollDrop` calls |
 
 ## A provider
 
@@ -145,8 +145,7 @@ front of a call to either.
 | `debitsOf(payRunId): Debit[]` | The bank debits matched to a pay run. |
 | `listDebits(): Debit[]`, `findDebit(id): Debit` | The bank debits the app reported. |
 | `unpaidCents(payRun): number` | Gross pay, employer taxes and employer benefits, less `totalCents`: what the provider does not take from the bank. |
-| `payrollPage(req): PayrollViewData` | Calls `authorize(PayrollAction.Read)` and returns the attributes of `PayrollView`. |
-| `payrollData(report?): PayrollViewData` | The same data without the `authorize` call. |
+| `payrollData(report?): PayrollData` | The data of the payroll page, with no `authorize` call. `report` is what the last drop did. |
 | `readWorkbook(bytes): Workbook` | Reads an `.xlsx` file into sheets of typed cells: a string, a number, or a date as `"2026-12-15"`. |
 | `writeWorkbook(sheets): Uint8Array` | Writes sheets to the bytes of an `.xlsx` file. A test calls `writeWorkbook` to build a file in a provider's layout. |
 | `readCsv(text): string[][]` | Reads CSV text into rows of fields. |
@@ -170,9 +169,16 @@ debit with the same negative `amountCents`.
 
 ## Page
 
-| Route path | View import path | Page function |
-|---|---|---|
-| `<path>/` | `@elements/payroll/templates/payroll-view` (`PayrollView`) | `payrollPage(req)` |
+The package has no `<html>` page and no router. The payroll page is a folder with a
+`load` function and a template, and the app routes the payroll page from a page of its own.
+`load(req, res)` is the default export of `@elements/payroll/pages/payroll`, and
+the data type is exported from the same file. The tag is exported from
+`@elements/payroll/pages/payroll/template` and takes one attribute, `data`. The
+data type has a `title` for the app's `<title>`.
+
+| Page folder | Tag | Data type | Path an app routes it at | What `load` checks |
+|---|---|---|---|---|
+| `pages/payroll` | `<Payroll>` | `PayrollData` | `<path>` | `authorize(PayrollAction.Read)` |
 
 Other exported templates: `PayrollDrop` (`templates/payroll-drop`, the drop
 area with what the last drop did), `ImportReportList`
@@ -185,14 +191,13 @@ in the rpc message, which `server.maxUpload` in the app's `config.jsoc` limits
 to 25 MB by default. A year of pay runs from ADP is about 7 KB and from Gusto
 about 30 KB.
 
-## The app's index.ts
+## The app's files
 
 The `configure` call goes in the app's `setup/packages.ts`, which every process runs: the web server, the job
-worker and tests. The routes go in `index.ts`.
+worker and tests.
 
 ```ts
 import * as payroll from "@elements/payroll";
-import { router as payrollRouter } from "@elements/payroll/router";
 import { provider as adp } from "@elements/payroll-adp";
 import { provider as gusto } from "@elements/payroll-gusto";
 
@@ -216,16 +221,50 @@ payroll.configure(config.payroll, {
     // mark the bank transaction with the id debit.id as reconciled
   },
 });
-
-app.route("/payroll/*", payrollRouter);
 ```
 
 The app calls `await payroll.reportDebit(...)` from its bank feed for each
 bank transaction it decides is a payroll debit.
 
-To show the page in the app's own layout, the app's route calls
-`payroll.payrollPage(req)` and its template renders
-`<PayrollView {...view} />`.
+The payroll page is a page of the app, in the app's own layout:
+
+```ts
+// app/pages/payroll/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/payroll/pages/payroll";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({
+    data: load(req, res),
+  });
+}
+```
+
+```ehtml
+// app/pages/payroll/template.ehtml
+import type { PayrollData } from "@elements/payroll/pages/payroll";
+import { Payroll } from "@elements/payroll/pages/payroll/template";
+
+<html lang="en" (
+  data: PayrollData,
+)>
+  <head>
+    <title>{data.title}</title>
+  </head>
+  <body>
+    <main class="container">
+      <Payroll {data} />
+    </main>
+  </body>
+</html>
+```
+
+The route goes in `index.ts`:
+
+```ts
+app.route("/payroll", payrollPage);
+```
 
 ## Node built-ins
 

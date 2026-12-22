@@ -261,19 +261,8 @@ export interface PayRunYear {
   totalCents: number;
 }
 
-/** The attributes of `PayrollView`, as `payrollPage` returns them. */
-export interface PayrollViewData {
-  /** Where the app mounted the payroll router. */
-  path: string;
-
-  /** The names of the providers the app configured, for the drop area's hint. */
-  providers: string[];
-
-  /** What the last drop did. Undefined before a drop. */
-  report?: ImportReport;
-  years: PayRunYear[];
-  unmatched: Unmatched;
-}
+/** The data of the payroll page, which `PayrollDrop` passes to `onImported`. */
+export type { PayrollData } from "./pages/payroll";
 
 /**
  * What a pay run costs that the provider does not take from the bank: gross
