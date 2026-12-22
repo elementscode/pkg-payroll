@@ -18,12 +18,11 @@
 
     exports: {
       ".": "./src/index.ts",
-      "./models": "./src/models.ts",
-      "./templates/*": "./src/templates/*/index.ehtml",
-      "./router": {
-        browser: "./src/empty.browser.ts",
-        default: "./src/router.ts",
+      "./models": {
+        browser: "./src/models.ts",
+        default: "./src/models.ts",
       },
+      "./templates/*": "./src/templates/*/index.ehtml",
     },
   },
 

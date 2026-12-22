@@ -1,8 +1,26 @@
 import { test, equal } from "@elements/app";
 import { configure } from "./configure";
-import { Debit, PayRun, unpaidCents } from "./models";
-import { importFiles, listPayRuns, matchOf, payRunsByYear, reportDebit, unmatched } from "./services";
+import { Debit, PayRun, Unmatched, unpaidCents } from "./models";
+import { importFiles, listPayRuns as everyPayRun, matchOf, payRunsByYear, reportDebit, unmatched as everyUnmatched } from "./services";
 import { APRIL_15, MARCH_14, MARCH_31, acme, acmeFile } from "./testing";
+
+/*
+ * These tests use pay dates in 2031. Another test file commits rows dated
+ * 2032 for a moment while it runs, so the lists are read for 2031 only.
+ */
+function listPayRuns(): PayRun[] {
+  return everyPayRun().filter((payRun) => payRun.payDate.startsWith("2031"));
+}
+
+function unmatched(): Unmatched {
+  const lists = everyUnmatched();
+
+  return {
+    debitsWithoutPayRun: lists.debitsWithoutPayRun,
+    payRunsWithoutDebit: lists.payRunsWithoutDebit.filter((payRun) => payRun.payDate.startsWith("2031")),
+    amountDifferences: lists.amountDifferences,
+  };
+}
 
 function setUp(): { payRuns: PayRun[]; matches: string[] } {
   const seen = { payRuns: [] as PayRun[], matches: [] as string[] };
@@ -40,7 +58,7 @@ test("payroll", () => {
     equal(payRuns[1].fileName, "march.csv");
     equal(unpaidCents(payRuns[1]), 150000);
     equal(seen.payRuns.length, 2);
-    equal(payRunsByYear()[0].grossCents, 1600000);
+    equal(payRunsByYear().find((year) => year.year === 2031)!.grossCents, 1600000);
   });
 
   test("a file no provider recognizes is refused and nothing from it is stored", async () => {
