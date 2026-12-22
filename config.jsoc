@@ -23,6 +23,7 @@
         default: "./src/models.ts",
       },
       "./templates/*": "./src/templates/*/index.ehtml",
+      "./router": "./src/router.ts",
     },
   },
 

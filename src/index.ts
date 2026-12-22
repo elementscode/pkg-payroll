@@ -1,7 +1,6 @@
 export { configure, PayrollHooks, PayrollOptions } from "./configure";
 export * from "./models";
 export { payrollData, payrollPage } from "./pages";
-export { router } from "./router";
 export {
   debitsOf,
   findDebit,
