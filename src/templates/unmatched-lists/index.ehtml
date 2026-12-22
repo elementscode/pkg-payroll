@@ -1,0 +1,91 @@
+import "../payroll-view/style.css";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { Unmatched, money } from "../../models";
+
+/**
+ * The three lists of what is not matched: pay runs whose nearby bank debits
+ * add up to a different amount, pay runs with no bank debit, and bank debits
+ * with no pay run. A list with nothing in it is left out.
+ */
+<UnmatchedLists (
+  unmatched: Unmatched,
+)>
+  <div class="stack is-lg payroll-unmatched">
+    <p
+      e:if={unmatched.amountDifferences.length + unmatched.payRunsWithoutDebit.length + unmatched.debitsWithoutPayRun.length === 0}
+      class="payroll-muted"
+    >
+      Every pay run is matched to its bank debit, and every payroll debit to its pay run.
+    </p>
+
+    <section e:if={unmatched.amountDifferences.length > 0} class="stack is-sm">
+      <h3>Amount differences</h3>
+      <Table label="Pay runs whose bank debits are a different amount">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Pay date</TableHead>
+              <TableHead>Provider</TableHead>
+              <TableHead align="end">Pay run total</TableHead>
+              <TableHead align="end">Bank debits</TableHead>
+              <TableHead align="end">Difference</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={each of unmatched.amountDifferences}>
+              <TableCell class="payroll-amount">{each.payRun.payDate}</TableCell>
+              <TableCell>{each.payRun.provider}</TableCell>
+              <TableCell align="end">{money(each.payRun.totalCents)}</TableCell>
+              <TableCell align="end">{money(each.payRun.totalCents + each.differenceCents)}</TableCell>
+              <TableCell align="end">{money(each.differenceCents)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </section>
+
+    <section e:if={unmatched.payRunsWithoutDebit.length > 0} class="stack is-sm">
+      <h3>Pay runs with no bank debit</h3>
+      <Table label="Pay runs with no bank debit">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Pay date</TableHead>
+              <TableHead>Provider</TableHead>
+              <TableHead align="end">From the bank</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={payRun of unmatched.payRunsWithoutDebit}>
+              <TableCell class="payroll-amount">{payRun.payDate}</TableCell>
+              <TableCell>{payRun.provider}</TableCell>
+              <TableCell align="end">{money(payRun.totalCents)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </section>
+
+    <section e:if={unmatched.debitsWithoutPayRun.length > 0} class="stack is-sm">
+      <h3>Bank debits with no pay run</h3>
+      <Table label="Bank debits with no pay run">
+        <table>
+          <thead>
+            <tr>
+              <TableHead>Posted</TableHead>
+              <TableHead>Description</TableHead>
+              <TableHead align="end">Amount</TableHead>
+            </tr>
+          </thead>
+          <tbody>
+            <tr e:for={debit of unmatched.debitsWithoutPayRun}>
+              <TableCell class="payroll-amount">{debit.postedOn}</TableCell>
+              <TableCell wrap>{debit.description}</TableCell>
+              <TableCell align="end">{money(debit.amountCents)}</TableCell>
+            </tr>
+          </tbody>
+        </table>
+      </Table>
+    </section>
+  </div>
+</UnmatchedLists>

@@ -1,0 +1,20 @@
+import { ImportReport, PayRunYear, Unmatched } from "../../models";
+import { PayrollView } from "../../templates/payroll-view";
+
+<html lang="en" class="page-payroll" (
+  path: string,
+  providers: string[],
+  years: PayRunYear[],
+  unmatched: Unmatched,
+  report?: ImportReport,
+)>
+  <head>
+    <title>Payroll</title>
+    <meta name="description" content="Import payroll files and match each pay run to its bank debit.">
+  </head>
+  <body>
+    <main class="container">
+      <PayrollView {path} {providers} {years} {unmatched} {report} />
+    </main>
+  </body>
+</html>

@@ -1,0 +1,73 @@
+import "../payroll-view/style.css";
+import { Badge } from "@elements/ui/badge";
+import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { PayRun, PayRunYear, money } from "../../models";
+
+function statusWords(payRun: PayRun): string {
+  if (payRun.status === "matched") {
+    return "Matched";
+  }
+
+  if (payRun.status === "none") {
+    return "Nothing to pay";
+  }
+
+  return "Waiting for debit";
+}
+
+/**
+ * The pay runs of one year as a table, newest first, with the year's totals
+ * in the last row.
+ */
+<PayRunTable (
+  year: PayRunYear,
+)>
+  <Table label={`Pay runs of ${year.year}`} class="payroll-pay-run-table">
+    <table>
+      <thead>
+        <tr>
+          <TableHead>Pay date</TableHead>
+          <TableHead>Provider</TableHead>
+          <TableHead align="end">Gross</TableHead>
+          <TableHead align="end">Employee taxes</TableHead>
+          <TableHead align="end">Deductions</TableHead>
+          <TableHead align="end">Net pay</TableHead>
+          <TableHead align="end">Employer taxes</TableHead>
+          <TableHead align="end">Employer benefits</TableHead>
+          <TableHead align="end">From the bank</TableHead>
+          <TableHead>Bank debit</TableHead>
+        </tr>
+      </thead>
+      <tbody>
+        <tr e:for={payRun of year.payRuns}>
+          <TableCell class="payroll-amount">{payRun.payDate}</TableCell>
+          <TableCell>{payRun.provider}</TableCell>
+          <TableCell align="end">{money(payRun.grossCents)}</TableCell>
+          <TableCell align="end">{money(payRun.employeeTaxesCents)}</TableCell>
+          <TableCell align="end">{money(payRun.deductionsCents)}</TableCell>
+          <TableCell align="end">{money(payRun.netPayCents)}</TableCell>
+          <TableCell align="end">{money(payRun.employerTaxesCents)}</TableCell>
+          <TableCell align="end">{money(payRun.benefitsEmployerCents)}</TableCell>
+          <TableCell align="end">{money(payRun.totalCents)}</TableCell>
+          <TableCell>
+            <Badge variant={payRun.status === "waiting" ? "warning" : "success"}>{statusWords(payRun)}</Badge>
+          </TableCell>
+        </tr>
+      </tbody>
+      <tfoot>
+        <tr>
+          <TableHead>{year.payRuns.length} pay runs</TableHead>
+          <TableCell></TableCell>
+          <TableCell align="end">{money(year.grossCents)}</TableCell>
+          <TableCell align="end">{money(year.employeeTaxesCents)}</TableCell>
+          <TableCell align="end">{money(year.deductionsCents)}</TableCell>
+          <TableCell align="end">{money(year.netPayCents)}</TableCell>
+          <TableCell align="end">{money(year.employerTaxesCents)}</TableCell>
+          <TableCell align="end">{money(year.benefitsEmployerCents)}</TableCell>
+          <TableCell align="end">{money(year.totalCents)}</TableCell>
+          <TableCell></TableCell>
+        </tr>
+      </tfoot>
+    </table>
+  </Table>
+</PayRunTable>

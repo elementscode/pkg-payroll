@@ -1,0 +1,57 @@
+import "../payroll-view/style.css";
+import { File } from "@elements/app";
+import { Alert } from "@elements/ui/alert";
+import { FileUpload } from "@elements/ui/file-upload";
+import { ImportReport, PayrollViewData } from "../../models";
+import { importDropped } from "../../rpc";
+import { ImportReportList } from "../import-report";
+
+interface DropState {
+  files: File[];
+  error: string;
+}
+
+/* Imports the files as soon as they are dropped or picked, then empties the list. */
+async function onAccept(accepted: File[], drop: DropState, onImported: (data: PayrollViewData) => void) {
+  drop.error = "";
+
+  try {
+    onImported(await importDropped(accepted));
+  }
+  catch (err) {
+    drop.error = (err as Error).message;
+  }
+
+  drop.files = [];
+}
+
+/**
+ * The one drop area for payroll files. Drop or pick any file downloaded from
+ * a payroll provider, as it was downloaded, one or several. Each is imported
+ * at once: the provider and the report are found from the file. `onImported`
+ * is called with the payroll page's new data, and `report` lists what the
+ * last drop did.
+ */
+<PayrollDrop (
+  report?: ImportReport,
+  onImported: (data: PayrollViewData) => void = () => {},
+  private drop: DropState = {
+    files: [],
+    error: "",
+  },
+)>
+  <div class="stack is-md payroll-drop">
+    <FileUpload
+      files={drop.files}
+      accept={[".xlsx", ".csv"]}
+      maxFiles={100}
+      preview={false}
+      hint="Files downloaded from your payroll provider, as they are. The provider and the report are found from each file."
+      onFileAccept={(details) => onAccept(details.files, drop, onImported)}
+    />
+
+    <Alert e:if={drop.error !== ""} variant="danger" title="The import failed" description={drop.error} />
+
+    <ImportReportList e:if={report} report={report!} />
+  </div>
+</PayrollDrop>

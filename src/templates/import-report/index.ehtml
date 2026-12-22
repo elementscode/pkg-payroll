@@ -1,0 +1,59 @@
+import "../payroll-view/style.css";
+import { Badge } from "@elements/ui/badge";
+import { FileReport, ImportReport, PayRunMatch, money } from "../../models";
+
+/* "ADP Payroll Summary" for a file's provider and report. */
+function source(file: FileReport): string {
+  return `${file.provider} ${file.report}`.trim();
+}
+
+/* What importing the file did, as a sentence after its name. */
+function fileWords(file: FileReport): string {
+  if (!file.imported) {
+    return `: refused. ${file.reason}`;
+  }
+
+  return `: ${source(file)}. ${file.added.length} pay runs added, ${file.skipped.length} skipped as already imported.`;
+}
+
+function debitWords(match: PayRunMatch): string {
+  if (match.payRun.status === "none") {
+    return "nothing to pay from the bank";
+  }
+
+  if (!match.matched) {
+    return "waiting for its bank debit";
+  }
+
+  if (match.debits.length === 1) {
+    return `matched to the bank debit of ${match.debits[0].postedOn}`;
+  }
+
+  return `matched to ${match.debits.length} bank debits`;
+}
+
+/**
+ * What an import did, file by file: the provider and report detected, the
+ * pay runs added and the ones skipped as already imported, each matched to
+ * its bank debit or waiting for it, or the reason a file was refused.
+ */
+<ImportReportList (
+  report: ImportReport,
+)>
+  <ul class="stack is-md payroll-import-report">
+    <li e:for={file of report.files} class="stack is-xs">
+      <p>
+        <strong>{file.name}</strong>
+        <span>{fileWords(file)}</span>
+      </p>
+
+      <ul e:if={file.added.length > 0} class="stack is-2xs">
+        <li e:for={match of file.added} class="cluster is-xs">
+          <span class="payroll-amount">{match.payRun.payDate}</span>
+          <span class="payroll-amount">{money(match.payRun.totalCents)}</span>
+          <Badge variant={match.matched ? "success" : "warning"}>{debitWords(match)}</Badge>
+        </li>
+      </ul>
+    </li>
+  </ul>
+</ImportReportList>
