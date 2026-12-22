@@ -1,4 +1,4 @@
-import { deflateRawSync } from "zlib";
+import { deflateRawSync } from "#zlib";
 import { Cell } from "./xlsx";
 
 /** A sheet to write. With inlineStrings, each string is written in its cell and not in the shared strings. */

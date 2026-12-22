@@ -1,4 +1,4 @@
-import { inflateRawSync } from "zlib";
+import { inflateRawSync } from "#zlib";
 
 /**
  * One cell of a sheet. A string cell holds its text. A number cell holds its

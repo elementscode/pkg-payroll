@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { createHash } from "#crypto";
 import { ValidationError, db, sql } from "@elements/app";
 import { payrollHooks, payrollOptions } from "./configure";
 import {
