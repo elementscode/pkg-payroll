@@ -17,7 +17,9 @@ function statusWords(payRun: PayRun): string {
 
 /**
  * The pay runs of one year as a table, newest first, with the year's totals
- * in the last row.
+ * in the last row. The four headings of two words may wrap onto a second
+ * line, so the ten columns fit a page 1080px wide without scrolling. In a
+ * narrower frame the table scrolls sideways inside its own frame.
  */
 <PayRunTable (
   year: PayRunYear,
@@ -29,12 +31,12 @@ function statusWords(payRun: PayRun): string {
           <TableHead>Pay date</TableHead>
           <TableHead>Provider</TableHead>
           <TableHead align="end">Gross</TableHead>
-          <TableHead align="end">Employee taxes</TableHead>
+          <TableHead align="end" wrap>Employee taxes</TableHead>
           <TableHead align="end">Deductions</TableHead>
           <TableHead align="end">Net pay</TableHead>
-          <TableHead align="end">Employer taxes</TableHead>
-          <TableHead align="end">Employer benefits</TableHead>
-          <TableHead align="end">From the bank</TableHead>
+          <TableHead align="end" wrap>Employer taxes</TableHead>
+          <TableHead align="end" wrap>Employer benefits</TableHead>
+          <TableHead align="end" wrap>From the bank</TableHead>
           <TableHead>Bank debit</TableHead>
         </tr>
       </thead>
