@@ -1,5 +1,5 @@
 import { ForbiddenError } from "@elements/app";
-import { Debit, PayRun, PayrollProvider } from "./models";
+import { Debit, PayRun, PayrollAction, PayrollProvider } from "./models";
 
 /**
  * Plain values from the app's config.jsoc, passed as `config.payroll`.
@@ -44,11 +44,12 @@ export interface PayrollHooks {
   onMatched?: (payRun: PayRun, debit: Debit) => void | Promise<void>;
 
   /**
-   * Decides whether the current session may use payroll. It throws to
-   * refuse. Every page and every `@rpc` function of payroll calls it first.
-   * With no `authorize` passed, they refuse.
+   * Decides whether the current session may take an action in payroll. It
+   * is given the action and throws to refuse. Every page function and every
+   * `@rpc` function of payroll calls it first. With no `authorize` passed,
+   * they refuse.
    */
-  authorize?: () => void;
+  authorize?: (action: PayrollAction) => unknown;
 }
 
 const DEFAULTS: Required<PayrollOptions> = {
@@ -82,14 +83,15 @@ export function payrollHooks(): PayrollHooks {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session.
+ * Throws unless the app's `authorize` hook allows the current session to
+ * take the action.
  *
  * @server
  */
-export function authorize(): void {
+export function authorize(action: PayrollAction): void {
   if (!hooks.authorize) {
     throw new ForbiddenError("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");
   }
 
-  hooks.authorize();
+  hooks.authorize(action);
 }

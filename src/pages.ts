@@ -1,6 +1,6 @@
 import { Request } from "@elements/app";
 import { authorize, payrollHooks, payrollOptions } from "./configure";
-import { ImportReport, PayrollViewData } from "./models";
+import { ImportReport, PayrollAction, PayrollViewData } from "./models";
 import { payRunsByYear, unmatched } from "./services";
 
 /**
@@ -22,12 +22,12 @@ export function payrollData(report?: ImportReport): PayrollViewData {
 
 /**
  * The attributes of `PayrollView` for a request to the payroll page. It
- * calls `authorize()` first.
+ * calls `authorize(PayrollAction.Read)` first.
  *
  * @server
  */
 export function payrollPage(req: Request): PayrollViewData {
-  authorize();
+  authorize(PayrollAction.Read);
 
   return payrollData();
 }

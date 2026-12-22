@@ -37,7 +37,7 @@ interface PayrollHooks {
   providers?: PayrollProvider[];
   onPayRun?: (payRun: PayRun) => void | Promise<void>;
   onMatched?: (payRun: PayRun, debit: Debit) => void | Promise<void>;
-  authorize?: () => void;
+  authorize?: (action: PayrollAction) => unknown;
 }
 ```
 
@@ -53,8 +53,20 @@ value with functions and the options are plain values from `config.jsoc`.
   file is reported as refused with the error's message.
 - `onMatched` is called when a pay run is matched, once for each bank debit of
   the match, inside the `db.tx()` that records the match.
-- `authorize` throws to refuse the current session. The page and the `@rpc`
-  function call it first. With no `authorize` passed, they refuse.
+- `authorize` is given a `PayrollAction` and throws to refuse the current
+  session. The page function and the `@rpc` function call `authorize` first.
+  With no `authorize` passed, they throw a `ForbiddenError`.
+
+## Actions
+
+`PayrollAction` is an enum exported from `@elements/payroll` and from
+`@elements/payroll/models`. Each function below calls the `authorize` hook
+with its action as its first statement.
+
+| Action | Allows | Functions that pass it |
+|---|---|---|
+| `PayrollAction.Read` | Open the payroll page and read the pay runs and the unmatched lists. | `payrollPage` |
+| `PayrollAction.Import` | Import dropped payroll files, which stores their pay runs. | `importDropped`, the `@rpc` function the drop area of `PayrollView` calls |
 
 ## A provider
 
@@ -133,8 +145,8 @@ front of a call to either.
 | `debitsOf(payRunId): Debit[]` | The bank debits matched to a pay run. |
 | `listDebits(): Debit[]`, `findDebit(id): Debit` | The bank debits the app reported. |
 | `unpaidCents(payRun): number` | Gross pay, employer taxes and employer benefits, less `totalCents`: what the provider does not take from the bank. |
-| `payrollPage(req): PayrollViewData` | Calls `authorize()` and returns the attributes of `PayrollView`. |
-| `payrollData(report?): PayrollViewData` | The same data without the `authorize()` call. |
+| `payrollPage(req): PayrollViewData` | Calls `authorize(PayrollAction.Read)` and returns the attributes of `PayrollView`. |
+| `payrollData(report?): PayrollViewData` | The same data without the `authorize` call. |
 | `readWorkbook(bytes): Workbook` | Reads an `.xlsx` file into sheets of typed cells: a string, a number, or a date as `"2026-12-15"`. |
 | `writeWorkbook(sheets): Uint8Array` | Writes sheets to the bytes of an `.xlsx` file. A test calls `writeWorkbook` to build a file in a provider's layout. |
 | `readCsv(text): string[][]` | Reads CSV text into rows of fields. |
@@ -183,7 +195,17 @@ import { provider as gusto } from "@elements/payroll-gusto";
 
 payroll.configure(config.payroll, {
   providers: [adp, gusto],
-  authorize: () => session.isLoggedInOrThrow(),
+  authorize: (action) => {
+    switch (action) {
+      case payroll.PayrollAction.Read:
+        requireFinance();
+        break;
+
+      case payroll.PayrollAction.Import:
+        requireAdmin();
+        break;
+    }
+  },
   onPayRun: (payRun) => {
     // post the journal entry for the pay run to the ledger
   },

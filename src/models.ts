@@ -1,5 +1,14 @@
 import { Workbook } from "./xlsx";
 
+/** What a person can do in payroll. The app's authorize hook is given one. */
+export enum PayrollAction {
+  /** Open the payroll page and read the pay runs and the unmatched lists. */
+  Read,
+
+  /** Import dropped payroll files, which stores their pay runs. */
+  Import,
+}
+
 /** A file as it was downloaded from a provider: its name and its bytes. */
 export interface DroppedFile {
   name: string;
