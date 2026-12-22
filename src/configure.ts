@@ -1,3 +1,4 @@
+import { ForbiddenError } from "@elements/app";
 import { Debit, PayRun, PayrollProvider } from "./models";
 
 /**
@@ -87,7 +88,7 @@ export function payrollHooks(): PayrollHooks {
  */
 export function authorize(): void {
   if (!hooks.authorize) {
-    throw new Error("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");
+    throw new ForbiddenError("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");
   }
 
   hooks.authorize();
