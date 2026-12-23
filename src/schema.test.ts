@@ -452,7 +452,7 @@ test("payroll schema", () => {
     await reportDebit({ externalId: bankId(34), postedOn: "2033-05-14", amountCents: 5 });
 
     equal(await errorOf(() => reportDebit({ externalId: bankId(35), postedOn: "2033-05-14", amountCents: 0 })), "A debit's amount must be a whole number of cents other than 0.");
-    equal(await errorOf(() => reportDebit({ externalId: "bank-1", postedOn: "2033-05-14", amountCents: 5 })), "A debit's externalId must be a uuid.");
+    equal(await errorOf(() => reportDebit({ externalId: "bank-1", postedOn: "2033-05-14", amountCents: 5 })), "externalId must be the bank transaction's id, a UUID.");
 
     const message = await errorOf(() => {
       db.query`

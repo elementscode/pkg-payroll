@@ -400,7 +400,7 @@ async function matchPayRun(payRun: PayRun): Promise<PayRun> {
  */
 export async function reportDebit(debit: NewDebit): Promise<Debit> {
   if (!UUID.test(debit.externalId)) {
-    throw new ValidationError("A debit's externalId must be a uuid.");
+    throw new ValidationError("externalId must be the bank transaction's id, a UUID.");
   }
 
   if (!Number.isInteger(debit.amountCents) || debit.amountCents === 0) {
