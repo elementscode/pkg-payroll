@@ -61,7 +61,11 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
         <Button slot="actions" type="submit">Show</Button>
       </ToolbarForm>
 
-      <PayRunTable e:if={state.data.year} year={state.data.year!} />
+      <PayRunTable
+        e:if={state.data.year}
+        year={state.data.year!}
+        links={data.links ?? {}}
+      />
     </TableFrame>
 
     <section class="stack is-md">

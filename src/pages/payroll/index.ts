@@ -20,6 +20,14 @@ export interface PayrollData {
   /** The pay runs of the year the page shows, with the year's sums. Null when no pay run is stored. */
   year: PayRunYear | null;
   unmatched: Unmatched;
+
+  /**
+   * Set by an app that links each pay run to a record of its own, such as
+   * its journal entry: the address for each pay run, by the pay run's id.
+   * The pay date of a pay run that has one is a link to it. load leaves it
+   * out, and no pay date is a link.
+   */
+  links?: Record<string, string>;
 }
 
 /**

@@ -3,6 +3,7 @@ import { configure } from "./configure";
 import { debitWords, fileWords } from "./models";
 import { payrollData } from "./pages/payroll";
 import { importFiles, recordPayRun, reportDebit } from "./services";
+import { PayRunTable } from "./templates/pay-run-table";
 import { APRIL_15, MARCH_14, MARCH_31, acme, acmeFile, bankId } from "./testing";
 
 /* The run of 2031-03-14 with 5000 cents more tax, so the file changes the stored run. */
@@ -29,6 +30,21 @@ test("payroll page", () => {
     equal(data.year!.totalCents, 1410000);
     equal(data.unmatched.payRunsWithoutDebit.some((payRun) => payRun.paidOn === "2031-03-31"), true);
     equal(data.unmatched.debitsWithoutPayRun.map((debit) => debit.description), ["ACME FEE"]);
+  });
+
+  test("the pay date of a pay run is a link only when an app gives that pay run an address", async () => {
+    configure({}, { providers: [acme] });
+
+    await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
+
+    const year = payrollData(undefined, 2031).year!;
+    const first = year.payRuns[0].id;
+    const plain = new PayRunTable({ year }).toHtml();
+    const linked = new PayRunTable({ year, links: { [first]: `/books/entries/${first}` } }).toHtml();
+
+    equal(plain.includes("<a "), false);
+    equal(linked.includes(`href='/books/entries/${first}'`), true);
+    equal(linked.split("/books/entries/").length, 2);
   });
 
   test("payrollData shows the newest year when the year asked for has no pay run", async () => {

@@ -560,6 +560,13 @@ area with what the last drop did), `ImportReportList`
 (`templates/import-report`), `PayRunTable` (`templates/pay-run-table`) and
 `UnmatchedLists` (`templates/unmatched-lists`).
 
+An app can link each pay run of the table to a record of its own, such as
+the journal entry the app posted for the pay run. The app's route sets
+`links` on the data `load` returned before it passes the data to the
+template: an address for each pay run by its id. The pay date of a pay run
+that has an address is a link to it. `PayRunTable` takes `links` as an
+attribute. With no `links` no pay date is a link.
+
 `PayrollDrop` takes `.xlsx` and `.csv` files, several at once, and calls the
 `importDropped(files, year?)` `@rpc` function as soon as files are dropped.
 Its `year` attribute is the year the page shows. The files travel
