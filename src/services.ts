@@ -60,14 +60,14 @@ const PAY_RUN = sql`
       select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
       from payroll.payRunLines l
       where l.payRunId = r.id
-        and l.category = 'employee_tax'
+        and l.category = 'employeeTax'
     ),
     'employerTaxes',
     (
       select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
       from payroll.payRunLines l
       where l.payRunId = r.id
-        and l.category = 'employer_tax'
+        and l.category = 'employerTax'
     ),
     'deductions',
     (
@@ -81,7 +81,7 @@ const PAY_RUN = sql`
       select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
       from payroll.payRunLines l
       where l.payRunId = r.id
-        and l.category = 'employer_benefit'
+        and l.category = 'employerBenefit'
     ),
     'withdrawals',
     (

@@ -50,8 +50,8 @@ each member is the Postgres label.
 | Postgres type | TypeScript | Members |
 |---|---|---|
 | `payroll.payRunStatus` | `PayRunStatus` | `Waiting = "waiting"`, `Matched = "matched"`, `None = "none"` |
-| `payroll.lineCategory` | `LineCategory` | `Earning = "earning"`, `EmployeeTax = "employee_tax"`, `EmployerTax = "employer_tax"`, `Deduction = "deduction"`, `EmployerBenefit = "employer_benefit"` |
-| `payroll.withdrawalKind` | `WithdrawalKind` | `NetPay = "net_pay"`, `Taxes = "taxes"`, `TaxesAndDeductions = "taxes_and_deductions"` |
+| `payroll.lineCategory` | `LineCategory` | `Earning = "earning"`, `EmployeeTax = "employeeTax"`, `EmployerTax = "employerTax"`, `Deduction = "deduction"`, `EmployerBenefit = "employerBenefit"` |
+| `payroll.withdrawalKind` | `WithdrawalKind` | `NetPay = "netPay"`, `Taxes = "taxes"`, `TaxesAndDeductions = "taxesAndDeductions"` |
 
 `vendor` is text, because each provider package names its own vendor.
 

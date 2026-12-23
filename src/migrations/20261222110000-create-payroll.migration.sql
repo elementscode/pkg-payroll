@@ -33,21 +33,21 @@ do $$
 begin
   create type payroll.lineCategory as enum (
     'earning',
-    'employee_tax',
-    'employer_tax',
+    'employeeTax',
+    'employerTax',
     'deduction',
-    'employer_benefit'
+    'employerBenefit'
   );
 exception
   when duplicate_object then null;
 end;
 $$;
 
--- What one withdrawal from the bank pays. taxes_and_deductions is one debit
+-- What one withdrawal from the bank pays. taxesAndDeductions is one debit
 -- that holds taxes together with deductions and the employer's share of them.
 do $$
 begin
-  create type payroll.withdrawalKind as enum ('net_pay', 'taxes', 'taxes_and_deductions');
+  create type payroll.withdrawalKind as enum ('netPay', 'taxes', 'taxesAndDeductions');
 exception
   when duplicate_object then null;
 end;

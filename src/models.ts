@@ -56,9 +56,9 @@ export interface PayrollReport {
  * that holds taxes together with deductions and the employer's share of them.
  */
 export enum WithdrawalKind {
-  NetPay = "net_pay",
+  NetPay = "netPay",
   Taxes = "taxes",
-  TaxesAndDeductions = "taxes_and_deductions",
+  TaxesAndDeductions = "taxesAndDeductions",
 }
 
 /** One amount the vendor takes from the bank for a pay run, when the file tells them apart. */
@@ -70,10 +70,10 @@ export interface Withdrawal {
 /** What a line of a pay run is. Each member is one map of `PayRunDetails`. */
 export enum LineCategory {
   Earning = "earning",
-  EmployeeTax = "employee_tax",
-  EmployerTax = "employer_tax",
+  EmployeeTax = "employeeTax",
+  EmployerTax = "employerTax",
   Deduction = "deduction",
-  EmployerBenefit = "employer_benefit",
+  EmployerBenefit = "employerBenefit",
 }
 
 /**
