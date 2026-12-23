@@ -1,30 +1,30 @@
-import { DroppedFile, PayRunInput, PayrollFile, PayrollProvider } from "./models";
+import { DroppedFile, PayrollFile, PayrollProvider, PayrollReport, WithdrawalKind } from "./models";
 import { readCsv } from "./xlsx";
 
 /*
  * A provider for payroll's own tests. Its export is a CSV whose first line is
- * "ACME PAYROLL" and whose other lines are: pay date, gross, employee taxes,
+ * "ACME PAYROLL" and whose other lines are: pay day, gross, employee taxes,
  * employer taxes, net pay, each amount in cents. It takes net pay and both
  * taxes from the bank.
  */
 export const acme: PayrollProvider = {
-  name: "acme",
+  vendor: "acme",
 
   recognizes(file: PayrollFile): boolean {
     return file.text !== undefined && file.text.startsWith("ACME PAYROLL");
   },
 
-  read(file: PayrollFile): PayRunInput[] {
-    return readCsv(file.text ?? "").slice(1).map((row) => {
+  read(file: PayrollFile): PayrollReport {
+    const payRuns = readCsv(file.text ?? "").slice(1).map((row) => {
       if (row.length !== 5) {
         throw new Error("A line of the Acme file does not have five fields.");
       }
 
-      const [payDate, gross, employeeTaxes, employerTaxes, netPay] = row;
+      const [paidOn, gross, employeeTaxes, employerTaxes, netPay] = row;
 
       return {
-        payDate,
-        checkDate: payDate,
+        vendor: "acme",
+        paidOn,
         grossCents: Number(gross),
         employeeTaxesCents: Number(employeeTaxes),
         employerTaxesCents: Number(employerTaxes),
@@ -33,7 +33,6 @@ export const acme: PayrollProvider = {
         netPayCents: Number(netPay),
         totalCents: Number(netPay) + Number(employeeTaxes) + Number(employerTaxes),
         details: {
-          report: "Acme Register",
           employees: 1,
           earnings: { Regular: Number(gross) },
           employeeTaxes: { Withheld: Number(employeeTaxes) },
@@ -41,13 +40,15 @@ export const acme: PayrollProvider = {
           deductions: {},
           employerBenefits: {},
           withdrawals: [
-            { label: "net pay", cents: Number(netPay) },
-            { label: "taxes", cents: Number(employeeTaxes) + Number(employerTaxes) },
+            { kind: WithdrawalKind.NetPay, amountCents: Number(netPay) },
+            { kind: WithdrawalKind.Taxes, amountCents: Number(employeeTaxes) + Number(employerTaxes) },
           ],
           notes: [],
         },
       };
     });
+
+    return { report: "Acme Register", payRuns };
   },
 };
 
@@ -60,3 +61,8 @@ export function acmeFile(name: string, lines: string[]): DroppedFile {
 export const MARCH_14 = "2031-03-14,800000,150000,50000,500000";
 export const MARCH_31 = "2031-03-31,800000,155000,50000,505000";
 export const APRIL_15 = "2031-04-15,800000,150000,50000,500000";
+
+/* A uuid for the nth bank transaction of a test, as an app would pass in reportDebit. */
+export function bankId(n: number): string {
+  return `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+}

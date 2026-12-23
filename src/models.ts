@@ -31,34 +31,57 @@ export interface PayrollFile {
  * passes it to `payroll.configure`.
  */
 export interface PayrollProvider {
-  /** The provider's name as it is stored: "adp", "gusto". */
-  name: string;
+  /** The vendor's name as it is stored: "adp", "gusto". */
+  vendor: string;
 
   /** Whether the file is one of this provider's exports. */
   recognizes(file: PayrollFile): boolean;
 
   /**
-   * The pay runs in the file. It throws an Error with the reason when the
-   * file is this provider's but cannot be read.
+   * The report the file is and the pay runs in it. It throws an Error with
+   * the reason when the file is this provider's but cannot be read.
    */
-  read(file: PayrollFile): PayRunInput[];
+  read(file: PayrollFile): PayrollReport;
 }
 
-/** One amount the provider takes from the bank for a pay run, when the file tells them apart. */
-export interface Withdrawal {
-  /** What the withdrawal pays, such as "net pay" or "taxes". */
-  label: string;
-  cents: number;
+/** What a provider reads from one file. */
+export interface PayrollReport {
+  /** The report the file is, as the vendor names it: "Payroll Summary". */
+  report: string;
+  payRuns: PayRunInput[];
 }
 
 /**
- * The breakdown of a pay run. Each map is a category name from the
- * provider's file with its amount in whole cents.
+ * What one withdrawal from the bank pays. TaxesAndDeductions is one debit
+ * that holds taxes together with deductions and the employer's share of them.
+ */
+export enum WithdrawalKind {
+  NetPay = "net_pay",
+  Taxes = "taxes",
+  TaxesAndDeductions = "taxes_and_deductions",
+}
+
+/** One amount the vendor takes from the bank for a pay run, when the file tells them apart. */
+export interface Withdrawal {
+  kind: WithdrawalKind;
+  amountCents: number;
+}
+
+/** What a line of a pay run is. Each member is one map of `PayRunDetails`. */
+export enum LineCategory {
+  Earning = "earning",
+  EmployeeTax = "employee_tax",
+  EmployerTax = "employer_tax",
+  Deduction = "deduction",
+  EmployerBenefit = "employer_benefit",
+}
+
+/**
+ * The breakdown of a pay run. Each map is a line's name from the vendor's
+ * file with its amount in whole cents. A stored pay run's details are read
+ * from payroll.payRunLines, payroll.payRunWithdrawals and payroll.payRunNotes.
  */
 export interface PayRunDetails {
-  /** The report the file is, as the provider names it: "Payroll Summary". */
-  report: string;
-
   /** The number of people paid in the run. */
   employees: number;
   earnings: Record<string, number>;
@@ -68,9 +91,9 @@ export interface PayRunDetails {
   employerBenefits: Record<string, number>;
 
   /**
-   * The amounts the provider takes from the bank as separate debits. They
-   * add up to the run's totalCents. Empty when the file does not tell them
-   * apart.
+   * The amounts the vendor takes from the bank as separate debits, one for
+   * each kind at most. They add up to the run's totalCents. Empty when the
+   * file does not tell them apart.
    */
   withdrawals: Withdrawal[];
 
@@ -79,16 +102,21 @@ export interface PayRunDetails {
 }
 
 /**
- * A pay run as a provider reads it from a file. Dates are calendar days,
- * "2026-12-15". Money is whole cents.
+ * A pay run as a provider reads it from a file, or as the app records it
+ * with `recordPayRun`. Dates are calendar days, "2026-12-15". Money is whole
+ * cents.
  */
 export interface PayRunInput {
-  /** The provider's own id for the run, when the file has one. */
-  reference?: string;
-  payDate: string;
-  periodStart?: string;
-  periodEnd?: string;
-  checkDate: string;
+  /** The vendor's name: "adp", "gusto". */
+  vendor: string;
+
+  /** The vendor's own id for the run. Left out when the vendor gives a run no id. */
+  vendorId?: string;
+
+  /** The calendar day the employees are paid. */
+  paidOn: string;
+  periodStartsOn?: string;
+  periodEndsOn?: string;
 
   /** Wages before anything is taken out. */
   grossCents: number;
@@ -108,31 +136,39 @@ export interface PayRunInput {
   /** What the employees are paid. */
   netPayCents: number;
 
-  /** What the provider takes from the bank for this run. */
+  /** What the vendor takes from the bank for this run. */
   totalCents: number;
   details: PayRunDetails;
 }
 
 /**
- * waiting: no bank debit has matched the run yet. matched: its bank debits
- * add up to its total. none: the provider takes nothing from the bank for
- * the run, so it waits for no debit.
+ * Waiting: no bank debit has matched the run yet. Matched: its bank debits
+ * add up to its total. None: the vendor takes nothing from the bank for the
+ * run, so it waits for no debit.
  */
-export type PayRunStatus = "waiting" | "matched" | "none";
+export enum PayRunStatus {
+  Waiting = "waiting",
+  Matched = "matched",
+  None = "none",
+}
 
 /** A stored pay run. Dates are calendar days, "2026-12-15". Money is whole cents. */
 export interface PayRun {
   id: string;
 
-  /** The provider's name: "adp", "gusto". */
-  provider: string;
+  /** The id of the imported file the run was read from. Null for a run recorded with `recordPayRun`. */
+  fileId: string | null;
 
-  /** The provider's own id for the run, or "" when the file has none. */
-  reference: string;
-  payDate: string;
-  periodStart: string | null;
-  periodEnd: string | null;
-  checkDate: string;
+  /** The vendor's name: "adp", "gusto". */
+  vendor: string;
+
+  /** The vendor's own id for the run, or null when the vendor gives a run no id. */
+  vendorId: string | null;
+
+  /** The calendar day the employees are paid. */
+  paidOn: string;
+  periodStartsOn: string | null;
+  periodEndsOn: string | null;
 
   /** Wages before anything is taken out. */
   grossCents: number;
@@ -152,37 +188,57 @@ export interface PayRun {
   /** What the employees are paid. */
   netPayCents: number;
 
-  /** What the provider takes from the bank for this run. */
+  /** What the vendor takes from the bank for this run. */
   totalCents: number;
   details: PayRunDetails;
 
-  /** The name of the file the run was read from. */
-  fileName: string;
-
-  /** The id of the bank debit that paid the run, or the first of them when several did. */
-  matchedDebitId: string | null;
+  /** The instant the run's bank debits were matched to it. */
   matchedAt: Date | null;
   status: PayRunStatus;
 }
 
+/** A stored file that was imported. The same bytes are one file, whatever name they arrive under. */
+export interface ImportedFile {
+  id: string;
+  name: string;
+
+  /** The SHA-256 of the file's bytes, in hex. */
+  sha256: string;
+
+  /** The vendor of the provider that read the file. */
+  vendor: string;
+
+  /** The report the file is, as the vendor names it. */
+  report: string;
+  createdAt: Date;
+}
+
 /** A bank debit the app reports as a payroll debit. amountCents is positive for money leaving the bank. */
 export interface NewDebit {
-  /** The app's id for the debit, such as its bank transaction id. */
-  id: string;
+  /** The app's id for the bank transaction, a uuid. */
+  externalId: string;
 
   /** The calendar day the bank posted it, "2026-12-15". */
   postedOn: string;
   amountCents: number;
+
+  /** The bank's words for the debit. */
   description?: string;
 }
 
 /** A stored bank debit. */
 export interface Debit {
+  /** Payroll's own id for the debit. */
   id: string;
+
+  /** The app's id for the bank transaction. */
+  externalId: string;
   postedOn: string;
   amountCents: number;
-  description: string;
-  matchedPayRunId: string | null;
+  description: string | null;
+
+  /** The pay run the debit paid, alone or with other debits. Null until it is matched. */
+  payRunId: string | null;
 }
 
 /** A pay run with the bank debits matched to it. */
@@ -201,14 +257,14 @@ export interface FileReport {
   /** False when the file was refused. Nothing from a refused file is stored. */
   imported: boolean;
 
-  /** Why the file was refused, as a sentence. "" when it was imported. */
-  reason: string;
+  /** Why the file was refused, as a sentence. Null when it was imported. */
+  reason: string | null;
 
-  /** The provider that recognized the file, or "" when none did. */
-  provider: string;
+  /** The vendor of the provider that recognized the file, or null when none did. */
+  vendor: string | null;
 
-  /** The report the file is, as the provider names it, or "". */
-  report: string;
+  /** The report the file is, as the vendor names it, or null when the file was not read. */
+  report: string | null;
 
   /** The pay runs this file added, each matched to its bank debits or waiting for them. */
   added: PayRunMatch[];
@@ -229,7 +285,7 @@ export interface ImportReport {
 export interface AmountDifference {
   payRun: PayRun;
 
-  /** The unmatched debits within the match window of the run's pay date. */
+  /** The unmatched debits within the match window of the day the run was paid. */
   debits: Debit[];
 
   /** The debits' sum minus the run's total. Negative when the bank took less. */
@@ -265,7 +321,7 @@ export interface PayRunYear {
 export type { PayrollData } from "./pages/payroll";
 
 /**
- * What a pay run costs that the provider does not take from the bank: gross
+ * What a pay run costs that the vendor does not take from the bank: gross
  * pay, employer taxes and employer benefits, less the run's total. The app
  * credits it to a liability account when it posts the run's journal entry.
  */

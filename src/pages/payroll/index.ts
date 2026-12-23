@@ -11,8 +11,8 @@ export interface PayrollData {
   /** The path the app routes the payroll page at. */
   path: string;
 
-  /** The names of the providers the app configured, for the drop area's hint. */
-  providers: string[];
+  /** The vendors of the providers the app configured, for the drop area's hint. */
+  vendors: string[];
 
   /** What the last drop did. Undefined before a drop. */
   report?: ImportReport;
@@ -31,7 +31,7 @@ export function payrollData(report?: ImportReport): PayrollData {
   return {
     title: "Payroll",
     path: payrollOptions().path,
-    providers: (payrollHooks().providers ?? []).map((provider) => provider.name),
+    vendors: (payrollHooks().providers ?? []).map((provider) => provider.vendor),
     report,
     years: payRunsByYear(),
     unmatched: unmatched(),

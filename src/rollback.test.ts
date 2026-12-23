@@ -13,15 +13,29 @@ const JUNE_30 = "2032-06-30,800000,155000,50000,505000";
 function storedRuns(): number {
   return db.query<{ n: number }>`
     select count(*)::int as n
-    from payroll.payRuns
-    where fileName = 'rollback-june.csv'
+    from payroll.payRuns r
+    join payroll.files f on f.id = r.fileId
+    where f.name = 'rollback-june.csv'
   `.firstOrThrow().n;
 }
 
+function storedFiles(): number {
+  return db.query<{ n: number }>`
+    select count(*)::int as n
+    from payroll.files
+    where name = 'rollback-june.csv'
+  `.firstOrThrow().n;
+}
+
+/* Deleting a pay run deletes its lines, withdrawals and notes with it. */
 function cleanUp(): void {
   db.query`
     delete from payroll.payRuns
-    where fileName = 'rollback-june.csv'
+    where fileId in (
+      select id
+      from payroll.files
+      where name = 'rollback-june.csv'
+    )
   `;
 
   db.query`
@@ -31,13 +45,13 @@ function cleanUp(): void {
 }
 
 test("payroll rollback", () => {
-  test("a throw from onPayRun rolls back the pay run and the rest of its file", async () => {
+  test("a throw from onPayRun rolls back the file and every pay run of it", async () => {
     cleanUp();
 
     configure({}, {
       providers: [acme],
       onPayRun: (payRun: PayRun) => {
-        if (payRun.payDate === "2032-06-30") {
+        if (payRun.paidOn === "2032-06-30") {
           throw new Error("The ledger has no Wages account.");
         }
       },
@@ -49,6 +63,7 @@ test("payroll rollback", () => {
     equal(report.files[0].reason, "The ledger has no Wages account.");
     equal(report.addedCount, 0);
     equal(storedRuns(), 0);
+    equal(storedFiles(), 0);
 
     configure({}, { providers: [acme] });
 
@@ -56,6 +71,7 @@ test("payroll rollback", () => {
 
     equal(again.addedCount, 2);
     equal(storedRuns(), 2);
+    equal(storedFiles(), 1);
 
     cleanUp();
   });

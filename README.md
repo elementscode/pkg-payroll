@@ -11,17 +11,49 @@ from them. The app passes the providers to `configure`.
 
 ## Tables
 
-All three tables are in the `payroll` schema. Money is stored in cents, as integers.
+All six tables are in the `payroll` schema. Money is stored in cents, as
+`bigint`. Each table also has `id`, `createdAt` and `updatedAt`.
 
 | Table | A row is |
 |---|---|
-| `payroll.payRuns` | One pay run: `provider`, `reference`, `payDate`, `periodStart`, `periodEnd`, `checkDate`, `grossCents`, `employeeTaxesCents`, `employerTaxesCents`, `benefitsEmployerCents`, `deductionsCents`, `netPayCents`, `totalCents`, `details` (jsonb), `fileName`, `matchedDebitId`, `matchedAt`, `status`. |
-| `payroll.debits` | One bank debit the app reported: `id` (text, given by the app), `postedOn`, `amountCents`, `description`, `matchedPayRunId`. |
-| `payroll.files` | One imported file: `name`, `sha256`, `provider`, `report`, `importedAt`. |
+| `payroll.files` | One imported file: `name`, `sha256` (unique), `vendor`, `report`. |
+| `payroll.payRuns` | One pay run: `fileId` (the file it was read from, or null), `vendor`, `vendorId`, `paidOn`, `periodStartsOn`, `periodEndsOn`, `employees`, `grossCents`, `employeeTaxesCents`, `employerTaxesCents`, `benefitsEmployerCents`, `deductionsCents`, `netPayCents`, `totalCents`, `matchedAt`, `status`. |
+| `payroll.payRunLines` | One earning, tax, deduction or benefit line of a pay run: `payRunId`, `category`, `name`, `amountCents`. Unique on `(payRunId, category, name)`. |
+| `payroll.payRunWithdrawals` | One amount the vendor takes from the bank for a pay run: `payRunId`, `kind`, `amountCents`. Unique on `(payRunId, kind)`. |
+| `payroll.payRunNotes` | One sentence about what the vendor's file does not say: `payRunId`, `position`, `note`. Unique on `(payRunId, position)`. |
+| `payroll.debits` | One bank debit the app reported: `externalId` (the app's id for the bank transaction, a uuid, unique), `postedOn`, `amountCents`, `description`, `payRunId` (the pay run it paid, or null). |
 
-`totalCents` is what the provider takes from the bank for the run. `status` is
-`waiting` (no bank debit yet), `matched`, or `none` (the provider takes nothing
-from the bank for the run).
+The seven totals of a pay run are what the vendor's file states, and are
+stored as the file gives them. `totalCents` is what the vendor takes from the
+bank for the pay run.
+
+`payRuns.status` is a generated column: `none` when `totalCents` is 0,
+`matched` when `matchedAt` is set, and `waiting` otherwise. No statement
+writes it.
+
+A pay run is unique on `(vendor, paidOn, totalCents, vendorId)`, and two null
+`vendorId` values count as equal.
+
+Deleting a pay run deletes its lines, withdrawals and notes. Postgres refuses
+to delete a file that a pay run was read from, and a pay run that a debit is
+matched to.
+
+The withdrawals of a pay run add up to its `totalCents`. A constraint trigger
+checks the sum when the transaction commits.
+
+## Enums
+
+Each enum is a Postgres type in the `payroll` schema and a TypeScript `enum`
+exported from `@elements/payroll` and `@elements/payroll/models`. The value of
+each member is the Postgres label.
+
+| Postgres type | TypeScript | Members |
+|---|---|---|
+| `payroll.payRunStatus` | `PayRunStatus` | `Waiting = "waiting"`, `Matched = "matched"`, `None = "none"` |
+| `payroll.lineCategory` | `LineCategory` | `Earning = "earning"`, `EmployeeTax = "employee_tax"`, `EmployerTax = "employer_tax"`, `Deduction = "deduction"`, `EmployerBenefit = "employer_benefit"` |
+| `payroll.withdrawalKind` | `WithdrawalKind` | `NetPay = "net_pay"`, `Taxes = "taxes"`, `TaxesAndDeductions = "taxes_and_deductions"` |
+
+`vendor` is text, because each provider package names its own vendor.
 
 ## configure
 
@@ -44,13 +76,14 @@ interface PayrollHooks {
 `providers` is in the hooks and not in the options, because a provider is a
 value with functions and the options are plain values from `config.jsoc`.
 
-- `onPayRun` is called once for each pay run ever imported, inside the
-  `db.tx()` that inserts the pay run. The app posts the journal entry there:
+- `onPayRun` is called once for each pay run ever stored, by `importFiles` or
+  by `recordPayRun`, inside the `db.tx()` that inserts the pay run. The app posts the journal entry there:
   debit wages (`grossCents`), employer taxes (`employerTaxesCents`) and
   employer benefits (`benefitsEmployerCents`), credit Payroll clearing for
   `totalCents`, and credit a liability for `unpaidCents(payRun)`. A throw
-  rolls back the pay run and every other pay run of the same file, and the
-  file is reported as refused with the error's message.
+  rolls back the pay run. For an imported file it also rolls back the file's
+  row and every other pay run of the file, and the file is reported as
+  refused with the error's message.
 - `onMatched` is called when a pay run is matched, once for each bank debit of
   the match, inside the `db.tx()` that records the match.
 - `authorize` is given a `PayrollAction` and throws to refuse the current
@@ -72,9 +105,14 @@ with its action as its first statement.
 
 ```ts
 interface PayrollProvider {
-  name: string;                            // "adp", "gusto"
+  vendor: string;                          // "adp", "gusto"
   recognizes(file: PayrollFile): boolean;
-  read(file: PayrollFile): PayRunInput[];  // throws an Error with the reason
+  read(file: PayrollFile): PayrollReport;  // throws an Error with the reason
+}
+
+interface PayrollReport {
+  report: string;          // the report the file is, as the vendor names it
+  payRuns: PayRunInput[];
 }
 
 interface PayrollFile {
@@ -90,79 +128,101 @@ interface PayrollFile {
 ```ts
 interface PayRun {
   id: string;
-  provider: string;
-  reference: string;             // the provider's own id for the run, or ""
-  payDate: string;               // "2026-12-15"
-  periodStart: string | null;
-  periodEnd: string | null;
-  checkDate: string;
+  fileId: string | null;         // the imported file, or null for recordPayRun
+  vendor: string;                // "adp", "gusto"
+  vendorId: string | null;       // the vendor's own id for the run, or null
+  paidOn: string;                // "2026-12-15"
+  periodStartsOn: string | null;
+  periodEndsOn: string | null;
   grossCents: number;
   employeeTaxesCents: number;
   employerTaxesCents: number;
   benefitsEmployerCents: number;
   deductionsCents: number;
   netPayCents: number;
-  totalCents: number;            // what the provider takes from the bank
+  totalCents: number;            // what the vendor takes from the bank
   details: PayRunDetails;
-  fileName: string;
-  matchedDebitId: string | null;
   matchedAt: Date | null;
-  status: "waiting" | "matched" | "none";
+  status: PayRunStatus;
 }
 
 interface PayRunDetails {
-  report: string;
   employees: number;
   earnings: Record<string, number>;
   employeeTaxes: Record<string, number>;
   employerTaxes: Record<string, number>;
   deductions: Record<string, number>;
   employerBenefits: Record<string, number>;
-  withdrawals: { label: string; cents: number }[];
+  withdrawals: { kind: WithdrawalKind; amountCents: number }[];
   notes: string[];
 }
 ```
 
-Each map in `details` is a category name from the provider's file with its
-amount in cents. `withdrawals` lists the amounts the provider takes from the
-bank as separate debits, and they add up to `totalCents`.
+`details` is read from the pay run's rows in `payroll.payRunLines`,
+`payroll.payRunWithdrawals` and `payroll.payRunNotes`. Each map is a line's
+name from the vendor's file with its amount in cents. `withdrawals` lists the
+amounts the vendor takes from the bank as separate debits, and they add up to
+`totalCents`.
+
+`PayRunInput` is what a provider returns for each pay run and what
+`recordPayRun` takes. It has the fields of `PayRun` without `id`, `fileId`,
+`matchedAt` and `status`. `vendorId`, `periodStartsOn` and `periodEndsOn` are
+optional.
+
+```ts
+interface Debit {
+  id: string;                  // payroll's own id
+  externalId: string;          // the app's id for the bank transaction
+  postedOn: string;
+  amountCents: number;
+  description: string | null;
+  payRunId: string | null;     // the pay run it paid, or null
+}
+```
 
 ## Functions
 
-Every function below has the `@server` build tag. `importFiles` and
-`reportDebit` are async, because they await the app's hooks. Write `await` in
-front of a call to either.
+Every function below has the `@server` build tag. `importFiles`,
+`recordPayRun` and `reportDebit` are async, because they await the app's
+hooks. Write `await` in front of a call to each.
 
 | Function | What it does |
 |---|---|
 | `importFiles(files: { name, bytes }[]): Promise<ImportReport>` | Imports each file with the provider that recognizes it. A pay run already imported is skipped. A file no provider recognizes, or one its provider cannot read, is refused with the reason and none of its pay runs is stored. Each file is one `db.tx()`. |
-| `reportDebit({ id, postedOn, amountCents, description? }): Promise<Debit>` | Records a bank debit the app says is a payroll debit and matches it to its pay run when the pay run is stored. The same `id` again changes nothing. |
+| `recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun; isNew: boolean }>` | Stores a pay run that comes from no file, calls `onPayRun` inside the same `db.tx()` and matches the pay run to the debits already reported. A pay run already stored is returned with `isNew` false and `onPayRun` is not called again. `importFiles` stores each pay run of a file the same way. |
+| `reportDebit({ externalId, postedOn, amountCents, description? }): Promise<Debit>` | Records a bank debit the app says is a payroll debit and matches it to its pay run when the pay run is stored. `externalId` is the app's id for the bank transaction, a uuid. The same `externalId` again changes nothing. |
 | `unmatched(): Unmatched` | `{ debitsWithoutPayRun, payRunsWithoutDebit, amountDifferences }` for a reconcile page. |
-| `listPayRuns(): PayRun[]` | Every pay run, the newest pay date first. |
+| `listPayRuns(): PayRun[]` | Every pay run, the newest `paidOn` first. |
 | `payRunsByYear(): PayRunYear[]` | The pay runs grouped by year, each year with its sums. |
 | `findPayRun(id): PayRun` | The pay run with an id. |
 | `matchOf(payRunId): PayRunMatch` | A pay run with the bank debits matched to it. |
 | `debitsOf(payRunId): Debit[]` | The bank debits matched to a pay run. |
-| `listDebits(): Debit[]`, `findDebit(id): Debit` | The bank debits the app reported. |
-| `unpaidCents(payRun): number` | Gross pay, employer taxes and employer benefits, less `totalCents`: what the provider does not take from the bank. |
+| `listDebits(): Debit[]`, `findDebit(id): Debit` | The bank debits the app reported. `findDebit` takes payroll's own id. |
+| `findDebitByExternalId(externalId): Debit` | The bank debit with the id the app gave it in `reportDebit`. |
+| `listFiles(): ImportedFile[]`, `findFile(id): ImportedFile` | The imported files: `id`, `name`, `sha256`, `vendor`, `report`, `createdAt`. `findFile(payRun.fileId)` is the file a pay run was read from. |
+| `unpaidCents(payRun): number` | Gross pay, employer taxes and employer benefits, less `totalCents`: what the vendor does not take from the bank. |
 | `payrollData(report?): PayrollData` | The data of the payroll page, with no `authorize` call. `report` is what the last drop did. |
 | `readWorkbook(bytes): Workbook` | Reads an `.xlsx` file into sheets of typed cells: a string, a number, or a date as `"2026-12-15"`. |
 | `writeWorkbook(sheets): Uint8Array` | Writes sheets to the bytes of an `.xlsx` file. A test calls `writeWorkbook` to build a file in a provider's layout. |
 | `readCsv(text): string[][]` | Reads CSV text into rows of fields. |
 | `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `serialToDay`, `dayToSerial` | Helpers for a provider that reads cells. |
 
-A pay run is already imported when a stored pay run has the same provider,
-pay date, total and `reference`. `reference` is the provider's own id for the
-pay run and is `""` when the file has none.
+A pay run is already stored when a stored pay run has the same `vendor`,
+`paidOn`, `totalCents` and `vendorId`. `vendorId` is the vendor's own id for
+the pay run and is null when the vendor gives a pay run no id.
+
+A file with the same bytes as a file already imported is the same row of
+`payroll.files`, whatever its name.
 
 ## Matching
 
 A bank debit matches a pay run when its amount equals the pay run's
-`totalCents` and it posted within `matchWindowDays` of the pay date, before or
-after. A provider may take one pay run as several debits, such as net pay and
+`totalCents` and it posted within `matchWindowDays` of `paidOn`, before or
+after. A vendor may take one pay run as several debits, such as net pay and
 taxes on different days. Several debits match one pay run when they add up to
 its `totalCents` within the same window. The debit and the pay run can arrive
-in either order.
+in either order. Each matched debit names its pay run in `payRunId`, and the
+pay run's `matchedAt` is set.
 
 A pay run with a negative `totalCents` is a reversal. It matches one reported
 debit with the same negative `amountCents`.
@@ -218,7 +278,7 @@ payroll.configure(config.payroll, {
     // post the journal entry for the pay run to the ledger
   },
   onMatched: (payRun, debit) => {
-    // mark the bank transaction with the id debit.id as reconciled
+    // mark the bank transaction with the id debit.externalId as reconciled
   },
 });
 ```

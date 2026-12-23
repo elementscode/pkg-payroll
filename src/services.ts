@@ -7,65 +7,137 @@ import {
   DroppedFile,
   FileReport,
   ImportReport,
+  ImportedFile,
+  LineCategory,
   NewDebit,
   PayRun,
   PayRunInput,
   PayRunMatch,
+  PayRunStatus,
   PayRunYear,
   PayrollFile,
   PayrollProvider,
+  PayrollReport,
   Unmatched,
   daysBetween,
 } from "./models";
 import { readWorkbook } from "./xlsx";
 
-/* The columns of a pay run, with each date as a calendar day in text. */
+/*
+ * The columns of a pay run from payroll.payRuns as r, with each date as a
+ * calendar day in text. details is built from the run's rows in
+ * payroll.payRunLines, payroll.payRunWithdrawals and payroll.payRunNotes: one
+ * map of name to cents for each line category, the withdrawals in the order
+ * of their kinds, and the notes in their order.
+ */
 const PAY_RUN = sql`
-  id,
-  provider,
-  reference,
-  payDate::text as payDate,
-  periodStart::text as periodStart,
-  periodEnd::text as periodEnd,
-  checkDate::text as checkDate,
-  grossCents,
-  employeeTaxesCents,
-  employerTaxesCents,
-  benefitsEmployerCents,
-  deductionsCents,
-  netPayCents,
-  totalCents,
-  details,
-  fileName,
-  matchedDebitId,
-  matchedAt,
-  status
+  r.id,
+  r.fileId,
+  r.vendor,
+  r.vendorId,
+  r.paidOn::text as paidOn,
+  r.periodStartsOn::text as periodStartsOn,
+  r.periodEndsOn::text as periodEndsOn,
+  r.grossCents,
+  r.employeeTaxesCents,
+  r.employerTaxesCents,
+  r.benefitsEmployerCents,
+  r.deductionsCents,
+  r.netPayCents,
+  r.totalCents,
+  jsonb_build_object(
+    'employees',
+    r.employees,
+    'earnings',
+    (
+      select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
+      from payroll.payRunLines l
+      where l.payRunId = r.id
+        and l.category = 'earning'
+    ),
+    'employeeTaxes',
+    (
+      select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
+      from payroll.payRunLines l
+      where l.payRunId = r.id
+        and l.category = 'employee_tax'
+    ),
+    'employerTaxes',
+    (
+      select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
+      from payroll.payRunLines l
+      where l.payRunId = r.id
+        and l.category = 'employer_tax'
+    ),
+    'deductions',
+    (
+      select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
+      from payroll.payRunLines l
+      where l.payRunId = r.id
+        and l.category = 'deduction'
+    ),
+    'employerBenefits',
+    (
+      select coalesce(jsonb_object_agg(l.name, l.amountCents), '{}'::jsonb)
+      from payroll.payRunLines l
+      where l.payRunId = r.id
+        and l.category = 'employer_benefit'
+    ),
+    'withdrawals',
+    (
+      select coalesce(
+        jsonb_agg(jsonb_build_object('kind', w.kind, 'amountCents', w.amountCents) order by w.kind),
+        '[]'::jsonb
+      )
+      from payroll.payRunWithdrawals w
+      where w.payRunId = r.id
+    ),
+    'notes',
+    (
+      select coalesce(jsonb_agg(n.note order by n.position), '[]'::jsonb)
+      from payroll.payRunNotes n
+      where n.payRunId = r.id
+    )
+  ) as details,
+  r.matchedAt,
+  r.status
 `;
 
 const DEBIT = sql`
   id,
+  externalId,
   postedOn::text as postedOn,
   amountCents,
   description,
-  matchedPayRunId
+  payRunId
+`;
+
+const FILE = sql`
+  id,
+  name,
+  sha256,
+  vendor,
+  report,
+  createdAt
 `;
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /* Pay runs */
 
 /**
- * Every pay run, the newest pay date first.
+ * Every pay run, the newest pay day first.
  *
  * @server
  */
 export function listPayRuns(): PayRun[] {
   return db.query<PayRun>`
     select ${PAY_RUN}
-    from payroll.payRuns
+    from payroll.payRuns r
     order by
-      payDate desc,
-      id desc
+      r.paidOn desc,
+      r.id desc
   `.all();
 }
 
@@ -77,13 +149,13 @@ export function listPayRuns(): PayRun[] {
 export function findPayRun(id: string): PayRun {
   return db.query<PayRun>`
     select ${PAY_RUN}
-    from payroll.payRuns
-    where id = ${id}
+    from payroll.payRuns r
+    where r.id = ${id}
   `.firstOrThrow(`No pay run has the id ${id}.`);
 }
 
 /**
- * The pay runs grouped by the calendar year of their pay date, the newest
+ * The pay runs grouped by the calendar year they were paid in, the newest
  * year first, each year with the sums of its runs.
  *
  * @server
@@ -92,7 +164,7 @@ export function payRunsByYear(): PayRunYear[] {
   const years: PayRunYear[] = [];
 
   for (const payRun of listPayRuns()) {
-    const year = Number(payRun.payDate.slice(0, 4));
+    const year = Number(payRun.paidOn.slice(0, 4));
     let group = years[years.length - 1];
 
     if (!group || group.year !== year) {
@@ -150,7 +222,7 @@ export function debitsOf(payRunId: string): Debit[] {
   return db.query<Debit>`
     select ${DEBIT}
     from payroll.debits
-    where matchedPayRunId = ${payRunId}
+    where payRunId = ${payRunId}
     order by
       postedOn,
       id
@@ -167,7 +239,7 @@ export function matchOf(payRunId: string): PayRunMatch {
 
   return {
     payRun,
-    matched: payRun.status !== "waiting",
+    matched: payRun.status !== PayRunStatus.Waiting,
     debits: debitsOf(payRunId),
   };
 }
@@ -179,7 +251,7 @@ export function matchOf(payRunId: string): PayRunMatch {
  * that amount, or else the smallest set of debits that add up to it. A
  * provider may take one run as several debits, such as net pay and taxes on
  * different days. Candidates are tried in the order given, so the caller
- * puts the debits nearest the pay date first.
+ * puts the debits nearest the pay day first.
  */
 function debitsPaying(totalCents: number, candidates: Debit[]): Debit[] | null {
   const exact = candidates.find((debit) => debit.amountCents === totalCents);
@@ -231,7 +303,7 @@ function unmatchedDebitsNear(day: string): Debit[] {
   return db.query<Debit>`
     select ${DEBIT}
     from payroll.debits
-    where matchedPayRunId is null
+    where payRunId is null
       and postedOn between ${day}::date - ${window}::int and ${day}::date + ${window}::int
     order by
       abs(postedOn - ${day}::date),
@@ -246,11 +318,11 @@ function unmatchedDebitsNear(day: string): Debit[] {
  * onMatched hook, once for each debit. It returns the pay run as stored.
  */
 async function matchPayRun(payRun: PayRun): Promise<PayRun> {
-  if (payRun.status !== "waiting") {
+  if (payRun.status !== PayRunStatus.Waiting) {
     return payRun;
   }
 
-  const debits = debitsPaying(payRun.totalCents, unmatchedDebitsNear(payRun.payDate));
+  const debits = debitsPaying(payRun.totalCents, unmatchedDebitsNear(payRun.paidOn));
 
   if (!debits) {
     return payRun;
@@ -259,20 +331,18 @@ async function matchPayRun(payRun: PayRun): Promise<PayRun> {
   for (const debit of debits) {
     db.query`
       update payroll.debits
-      set matchedPayRunId = ${payRun.id}
+      set payRunId = ${payRun.id}
       where id = ${debit.id}
     `;
 
-    debit.matchedPayRunId = payRun.id;
+    debit.payRunId = payRun.id;
   }
 
+  /* status is a generated column: a run with a matchedAt is matched. */
   const matched = db.query<PayRun>`
-    update payroll.payRuns
-    set
-      status = 'matched',
-      matchedDebitId = ${debits[0].id},
-      matchedAt = now()
-    where id = ${payRun.id}
+    update payroll.payRuns r
+    set matchedAt = now()
+    where r.id = ${payRun.id}
     returning ${PAY_RUN}
   `.firstOrThrow();
 
@@ -291,18 +361,23 @@ async function matchPayRun(payRun: PayRun): Promise<PayRun> {
  * Records a bank debit the app says is a payroll debit, and matches it to
  * its pay run when the run is there. The app calls it from its bank feed for
  * each payroll debit. The debit and the pay run can arrive in either order.
- * Reporting the same id again changes nothing and returns the stored debit.
+ * `externalId` is the app's id for the bank transaction, a uuid. Reporting
+ * the same `externalId` again changes nothing and returns the stored debit.
  *
  * A debit matches a pay run when its amount is the run's total and it posted
- * within `matchWindowDays` of the run's pay date. Several debits match one
- * run when they add up to its total within that window. It is an async
+ * within `matchWindowDays` of the day the run was paid. Several debits match
+ * one run when they add up to its total within that window. It is an async
  * function, because it awaits the app's onMatched hook: `await reportDebit(debit)`.
  *
  * @server
  */
 export async function reportDebit(debit: NewDebit): Promise<Debit> {
-  if (!Number.isInteger(debit.amountCents)) {
-    throw new ValidationError("A debit's amount must be a whole number of cents.");
+  if (!UUID.test(debit.externalId)) {
+    throw new ValidationError("A debit's externalId must be a uuid.");
+  }
+
+  if (!Number.isInteger(debit.amountCents) || debit.amountCents === 0) {
+    throw new ValidationError("A debit's amount must be a whole number of cents other than 0.");
   }
 
   if (!DAY.test(debit.postedOn)) {
@@ -312,43 +387,43 @@ export async function reportDebit(debit: NewDebit): Promise<Debit> {
   return await db.tx(async () => {
     const inserted = db.query<Debit>`
       insert into payroll.debits (
-        id,
+        externalId,
         postedOn,
         amountCents,
         description
       ) values (
-        ${debit.id},
+        ${debit.externalId}::uuid,
         ${debit.postedOn}::date,
         ${debit.amountCents},
-        ${debit.description ?? ""}
+        ${debit.description || null}::text
       )
-      on conflict (id) do nothing
+      on conflict (externalId) do nothing
       returning ${DEBIT}
     `.first();
 
     if (!inserted) {
-      return findDebit(debit.id);
+      return findDebitByExternalId(debit.externalId);
     }
 
     const window = payrollOptions().matchWindowDays;
 
     const waiting = db.query<PayRun>`
       select ${PAY_RUN}
-      from payroll.payRuns
-      where status = 'waiting'
-        and payDate between ${debit.postedOn}::date - ${window}::int and ${debit.postedOn}::date + ${window}::int
+      from payroll.payRuns r
+      where r.status = ${PayRunStatus.Waiting}
+        and r.paidOn between ${debit.postedOn}::date - ${window}::int and ${debit.postedOn}::date + ${window}::int
       order by
-        abs(payDate - ${debit.postedOn}::date),
-        payDate,
-        id
+        abs(r.paidOn - ${debit.postedOn}::date),
+        r.paidOn,
+        r.id
     `.all();
 
     for (const payRun of waiting) {
       await matchPayRun(payRun);
 
-      const stored = findDebit(debit.id);
+      const stored = findDebit(inserted.id);
 
-      if (stored.matchedPayRunId) {
+      if (stored.payRunId) {
         return stored;
       }
     }
@@ -358,7 +433,7 @@ export async function reportDebit(debit: NewDebit): Promise<Debit> {
 }
 
 /**
- * The bank debit with the id the app gave it.
+ * The bank debit with payroll's own id for it.
  *
  * @server
  */
@@ -368,6 +443,19 @@ export function findDebit(id: string): Debit {
     from payroll.debits
     where id = ${id}
   `.firstOrThrow(`No debit has the id ${id}.`);
+}
+
+/**
+ * The bank debit with the id the app gave it in `reportDebit`.
+ *
+ * @server
+ */
+export function findDebitByExternalId(externalId: string): Debit {
+  return db.query<Debit>`
+    select ${DEBIT}
+    from payroll.debits
+    where externalId = ${externalId}::uuid
+  `.firstOrThrow(`No debit has the external id ${externalId}.`);
 }
 
 /**
@@ -382,17 +470,17 @@ export function unmatched(): Unmatched {
 
   const waiting = db.query<PayRun>`
     select ${PAY_RUN}
-    from payroll.payRuns
-    where status = 'waiting'
+    from payroll.payRuns r
+    where r.status = ${PayRunStatus.Waiting}
     order by
-      payDate desc,
-      id desc
+      r.paidOn desc,
+      r.id desc
   `.all();
 
   const debits = db.query<Debit>`
     select ${DEBIT}
     from payroll.debits
-    where matchedPayRunId is null
+    where payRunId is null
     order by
       postedOn desc,
       id
@@ -403,7 +491,7 @@ export function unmatched(): Unmatched {
   const amountDifferences: AmountDifference[] = [];
 
   for (const payRun of waiting) {
-    const nearby = debits.filter((debit) => Math.abs(daysBetween(payRun.payDate, debit.postedOn)) <= window);
+    const nearby = debits.filter((debit) => Math.abs(daysBetween(payRun.paidOn, debit.postedOn)) <= window);
 
     if (nearby.length === 0) {
       payRunsWithoutDebit.push(payRun);
@@ -442,8 +530,19 @@ function messageOf(error: unknown): string {
   return String(error);
 }
 
-/* Why a provider's pay run cannot be stored, or "" when it can. */
-function problemWith(input: PayRunInput): string {
+/* The five maps of a pay run's details, each with the category its lines are stored under. */
+function lineMaps(input: PayRunInput): [LineCategory, Record<string, number>][] {
+  return [
+    [LineCategory.Earning, input.details.earnings],
+    [LineCategory.EmployeeTax, input.details.employeeTaxes],
+    [LineCategory.EmployerTax, input.details.employerTaxes],
+    [LineCategory.Deduction, input.details.deductions],
+    [LineCategory.EmployerBenefit, input.details.employerBenefits],
+  ];
+}
+
+/* Why a pay run cannot be stored, or null when it can. */
+function problemWith(input: PayRunInput): string | null {
   const amounts = [
     input.grossCents,
     input.employeeTaxesCents,
@@ -454,71 +553,250 @@ function problemWith(input: PayRunInput): string {
     input.totalCents,
   ];
 
-  if (!DAY.test(input.payDate) || !DAY.test(input.checkDate)) {
-    return "A pay run in the file has no pay date.";
+  if (input.vendor === "") {
+    return "A pay run has no vendor.";
+  }
+
+  if (!DAY.test(input.paidOn)) {
+    return "A pay run has no pay date.";
+  }
+
+  for (const [, lines] of lineMaps(input)) {
+    amounts.push(...Object.values(lines));
+  }
+
+  const withdrawals = input.details.withdrawals;
+  let withdrawnCents = 0;
+
+  for (const withdrawal of withdrawals) {
+    amounts.push(withdrawal.amountCents);
+    withdrawnCents += withdrawal.amountCents;
   }
 
   if (amounts.some((cents) => !Number.isInteger(cents))) {
-    return `The pay run of ${input.payDate} has an amount that is not a whole number of cents.`;
+    return `The pay run of ${input.paidOn} has an amount that is not a whole number of cents.`;
   }
 
-  return "";
+  if (new Set(withdrawals.map((withdrawal) => withdrawal.kind)).size !== withdrawals.length) {
+    return `The pay run of ${input.paidOn} has two withdrawals of the same kind.`;
+  }
+
+  if (withdrawals.length > 0 && withdrawnCents !== input.totalCents) {
+    return `The withdrawals of the pay run of ${input.paidOn} do not add up to its total.`;
+  }
+
+  return null;
 }
 
-/* The pay run already stored for a provider's run: the same provider, pay date, total and reference. */
-function findImported(provider: string, input: PayRunInput): PayRun | undefined {
+/* The pay run already stored for an input: the same vendor, pay day, total and vendor id. */
+function findRecorded(input: PayRunInput): PayRun {
   return db.query<PayRun>`
     select ${PAY_RUN}
-    from payroll.payRuns
-    where provider = ${provider}
-      and payDate = ${input.payDate}::date
-      and totalCents = ${input.totalCents}
-      and reference = ${input.reference ?? ""}
-  `.first() ?? undefined;
+    from payroll.payRuns r
+    where r.vendor = ${input.vendor}
+      and r.paidOn = ${input.paidOn}::date
+      and r.totalCents = ${input.totalCents}
+      and r.vendorId is not distinct from ${input.vendorId || null}::text
+  `.firstOrThrow();
 }
 
-function insertPayRun(provider: string, fileName: string, input: PayRunInput): PayRun {
-  /* A run the provider takes nothing from the bank for waits for no debit. */
-  const status = input.totalCents === 0 ? "none" : "waiting";
+/* What storing one pay run did. isNew is false when the run was already stored. */
+interface Recorded {
+  payRun: PayRun;
+  isNew: boolean;
+}
 
-  return db.query<PayRun>`
+/*
+ * Stores a pay run with its lines, withdrawals and notes, reports it to the
+ * app's onPayRun hook, then matches it to the bank debits that are already
+ * there. A run already stored is returned as it is and nothing is written.
+ * The caller holds the transaction.
+ */
+async function storePayRun(input: PayRunInput, fileId: string | null): Promise<Recorded> {
+  const inserted = db.query<{ id: string }>`
     insert into payroll.payRuns (
-      provider,
-      reference,
-      payDate,
-      periodStart,
-      periodEnd,
-      checkDate,
+      fileId,
+      vendor,
+      vendorId,
+      paidOn,
+      periodStartsOn,
+      periodEndsOn,
+      employees,
       grossCents,
       employeeTaxesCents,
       employerTaxesCents,
       benefitsEmployerCents,
       deductionsCents,
       netPayCents,
-      totalCents,
-      details,
-      fileName,
-      status
+      totalCents
     ) values (
-      ${provider},
-      ${input.reference ?? ""},
-      ${input.payDate}::date,
-      ${input.periodStart ?? null}::date,
-      ${input.periodEnd ?? null}::date,
-      ${input.checkDate}::date,
+      ${fileId}::uuid,
+      ${input.vendor},
+      ${input.vendorId || null}::text,
+      ${input.paidOn}::date,
+      ${input.periodStartsOn ?? null}::date,
+      ${input.periodEndsOn ?? null}::date,
+      ${input.details.employees},
       ${input.grossCents},
       ${input.employeeTaxesCents},
       ${input.employerTaxesCents},
       ${input.benefitsEmployerCents},
       ${input.deductionsCents},
       ${input.netPayCents},
-      ${input.totalCents},
-      ${JSON.stringify(input.details)}::jsonb,
-      ${fileName},
-      ${status}
+      ${input.totalCents}
     )
-    returning ${PAY_RUN}
-  `.firstOrThrow();
+    on conflict (vendor, paidOn, totalCents, vendorId) do nothing
+    returning id
+  `.first();
+
+  if (!inserted) {
+    return { payRun: findRecorded(input), isNew: false };
+  }
+
+  for (const [category, lines] of lineMaps(input)) {
+    for (const [name, amountCents] of Object.entries(lines)) {
+      db.query`
+        insert into payroll.payRunLines (
+          payRunId,
+          category,
+          name,
+          amountCents
+        ) values (
+          ${inserted.id},
+          ${category},
+          ${name},
+          ${amountCents}
+        )
+      `;
+    }
+  }
+
+  for (const withdrawal of input.details.withdrawals) {
+    db.query`
+      insert into payroll.payRunWithdrawals (
+        payRunId,
+        kind,
+        amountCents
+      ) values (
+        ${inserted.id},
+        ${withdrawal.kind},
+        ${withdrawal.amountCents}
+      )
+    `;
+  }
+
+  input.details.notes.forEach((note, position) => {
+    db.query`
+      insert into payroll.payRunNotes (
+        payRunId,
+        position,
+        note
+      ) values (
+        ${inserted.id},
+        ${position},
+        ${note}
+      )
+    `;
+  });
+
+  const payRun = findPayRun(inserted.id);
+  const hook = payrollHooks().onPayRun;
+
+  if (hook) {
+    await hook(payRun);
+  }
+
+  return { payRun: await matchPayRun(payRun), isNew: true };
+}
+
+/**
+ * Records a pay run that comes from no file, such as one the app builds for
+ * its demo data. It stores the run with its lines, withdrawals and notes,
+ * calls the app's onPayRun hook inside the same `db.tx()`, and matches the
+ * run to the bank debits already reported. A run already recorded (the same
+ * vendor, pay day, total and vendor id) is returned as it is stored with
+ * `isNew` false, and the hook is not called again. `importFiles` stores each
+ * run of a file the same way.
+ *
+ * It throws a ValidationError when the run cannot be stored. It is an async
+ * function, because it awaits the app's hooks: `await recordPayRun(input)`.
+ *
+ * @server
+ */
+export async function recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun; isNew: boolean }> {
+  const problem = problemWith(input);
+
+  if (problem !== null) {
+    throw new ValidationError(problem);
+  }
+
+  return await db.tx(async () => {
+    return await storePayRun(input, null);
+  });
+}
+
+/* Files */
+
+/**
+ * Every imported file, the newest first.
+ *
+ * @server
+ */
+export function listFiles(): ImportedFile[] {
+  return db.query<ImportedFile>`
+    select ${FILE}
+    from payroll.files
+    order by
+      createdAt desc,
+      id desc
+  `.all();
+}
+
+/**
+ * The imported file with an id, such as a pay run's `fileId`.
+ *
+ * @server
+ */
+export function findFile(id: string): ImportedFile {
+  return db.query<ImportedFile>`
+    select ${FILE}
+    from payroll.files
+    where id = ${id}
+  `.firstOrThrow(`No file has the id ${id}.`);
+}
+
+/*
+ * The id of the stored file with these bytes. The file is inserted the first
+ * time its bytes are imported. The same bytes again are the same row.
+ */
+function fileIdOf(file: DroppedFile, vendor: string, report: string): string {
+  const sha256 = createHash("sha256").update(file.bytes).digest("hex");
+
+  const inserted = db.query<{ id: string }>`
+    insert into payroll.files (
+      name,
+      sha256,
+      vendor,
+      report
+    ) values (
+      ${file.name},
+      ${sha256},
+      ${vendor},
+      ${report}
+    )
+    on conflict (sha256) do nothing
+    returning id
+  `.first();
+
+  if (inserted) {
+    return inserted.id;
+  }
+
+  return db.query<{ id: string }>`
+    select id
+    from payroll.files
+    where sha256 = ${sha256}
+  `.firstOrThrow().id;
 }
 
 /* The file as a provider is given it: its workbook when it is an .xlsx, its text when it is not. */
@@ -541,8 +819,8 @@ function recognizerOf(file: PayrollFile, providers: PayrollProvider[]): PayrollP
   });
 }
 
-function refused(name: string, reason: string, provider: string = "", report: string = ""): FileReport {
-  return { name, imported: false, reason, provider, report, added: [], skipped: [] };
+function refused(name: string, reason: string, vendor: string | null = null, report: string | null = null): FileReport {
+  return { name, imported: false, reason, vendor, report, added: [], skipped: [] };
 }
 
 /* The ids of the pay runs one file added and the ones it found already imported. */
@@ -552,51 +830,25 @@ interface StoredFile {
 }
 
 /*
- * Stores one file's pay runs in one transaction. Each new run is inserted,
- * reported to the app's onPayRun hook, then matched to the bank debits that
- * are already there. A throw from the hook rolls back the whole file.
+ * Stores one file and its pay runs in one transaction. The file's row is
+ * written first, so each new run names it. A throw from the app's onPayRun
+ * hook rolls back the file and every run of it.
  */
-async function storeFile(
-  file: DroppedFile,
-  provider: string,
-  report: string,
-  inputs: PayRunInput[],
-): Promise<StoredFile> {
+async function storeFile(file: DroppedFile, vendor: string, read: PayrollReport): Promise<StoredFile> {
   return await db.tx(async () => {
     const stored: StoredFile = { added: [], skipped: [] };
-    const hook = payrollHooks().onPayRun;
+    const fileId = fileIdOf(file, vendor, read.report);
 
-    for (const input of inputs) {
-      const existing = findImported(provider, input);
+    for (const input of read.payRuns) {
+      const recorded = await storePayRun(input, fileId);
 
-      if (existing) {
-        stored.skipped.push(existing.id);
-        continue;
+      if (recorded.isNew) {
+        stored.added.push(recorded.payRun.id);
       }
-
-      const payRun = insertPayRun(provider, file.name, input);
-
-      if (hook) {
-        await hook(payRun);
+      else {
+        stored.skipped.push(recorded.payRun.id);
       }
-
-      await matchPayRun(payRun);
-      stored.added.push(payRun.id);
     }
-
-    db.query`
-      insert into payroll.files (
-        name,
-        sha256,
-        provider,
-        report
-      ) values (
-        ${file.name},
-        ${createHash("sha256").update(file.bytes).digest("hex")},
-        ${provider},
-        ${report}
-      )
-    `;
 
     return stored;
   });
@@ -621,49 +873,47 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
   const provider = recognizerOf(payrollFile, providers);
 
   if (!provider) {
-    const names = providers.map((each) => each.name).join(", ");
+    const names = providers.map((each) => each.vendor).join(", ");
 
     return refused(file.name, `The file is not a payroll export this app reads. It reads exports from: ${names}.`);
   }
 
-  let inputs: PayRunInput[];
+  let read: PayrollReport;
 
   try {
-    inputs = provider.read(payrollFile);
+    read = provider.read(payrollFile);
   }
   catch (error) {
-    return refused(file.name, messageOf(error), provider.name);
+    return refused(file.name, messageOf(error), provider.vendor);
   }
 
-  const report = inputs.length > 0 ? inputs[0].details.report : "";
-
-  if (inputs.length === 0) {
-    return refused(file.name, "The file has no pay runs.", provider.name);
+  if (read.payRuns.length === 0) {
+    return refused(file.name, "The file has no pay runs.", provider.vendor, read.report);
   }
 
-  for (const input of inputs) {
+  for (const input of read.payRuns) {
     const problem = problemWith(input);
 
-    if (problem !== "") {
-      return refused(file.name, problem, provider.name, report);
+    if (problem !== null) {
+      return refused(file.name, problem, provider.vendor, read.report);
     }
   }
 
   let stored: StoredFile;
 
   try {
-    stored = await storeFile(file, provider.name, report, inputs);
+    stored = await storeFile(file, provider.vendor, read);
   }
   catch (error) {
-    return refused(file.name, messageOf(error), provider.name, report);
+    return refused(file.name, messageOf(error), provider.vendor, read.report);
   }
 
   const result: FileReport = {
     name: file.name,
     imported: true,
-    reason: "",
-    provider: provider.name,
-    report,
+    reason: null,
+    vendor: provider.vendor,
+    report: read.report,
     added: [],
     skipped: [],
   };
@@ -683,7 +933,7 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
  * Imports files downloaded from payroll providers, as they were downloaded.
  * For each file it finds the configured provider that recognizes it and
  * stores the pay runs the provider reads from it. A pay run already imported
- * (the same provider, pay date and total) is skipped, so importing a file
+ * (the same vendor, pay day, total and vendor id) is skipped, so importing a file
  * twice, or two files that overlap, changes nothing. A file no provider
  * recognizes, or one its provider cannot read, is refused with the reason
  * and nothing from it is stored.

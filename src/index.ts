@@ -4,12 +4,16 @@ export { payrollData } from "./pages/payroll";
 export {
   debitsOf,
   findDebit,
+  findDebitByExternalId,
+  findFile,
   findPayRun,
   importFiles,
   listDebits,
+  listFiles,
   listPayRuns,
   matchOf,
   payRunsByYear,
+  recordPayRun,
   reportDebit,
   unmatched,
 } from "./services";

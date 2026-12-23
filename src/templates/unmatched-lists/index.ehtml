@@ -33,8 +33,8 @@ import { Unmatched, money } from "../../models";
           </thead>
           <tbody>
             <tr e:for={each of unmatched.amountDifferences}>
-              <TableCell class="payroll-amount">{each.payRun.payDate}</TableCell>
-              <TableCell>{each.payRun.provider}</TableCell>
+              <TableCell class="payroll-amount">{each.payRun.paidOn}</TableCell>
+              <TableCell>{each.payRun.vendor}</TableCell>
               <TableCell align="end">{money(each.payRun.totalCents)}</TableCell>
               <TableCell align="end">{money(each.payRun.totalCents + each.differenceCents)}</TableCell>
               <TableCell align="end">{money(each.differenceCents)}</TableCell>
@@ -57,8 +57,8 @@ import { Unmatched, money } from "../../models";
           </thead>
           <tbody>
             <tr e:for={payRun of unmatched.payRunsWithoutDebit}>
-              <TableCell class="payroll-amount">{payRun.payDate}</TableCell>
-              <TableCell>{payRun.provider}</TableCell>
+              <TableCell class="payroll-amount">{payRun.paidOn}</TableCell>
+              <TableCell>{payRun.vendor}</TableCell>
               <TableCell align="end">{money(payRun.totalCents)}</TableCell>
             </tr>
           </tbody>
@@ -80,7 +80,7 @@ import { Unmatched, money } from "../../models";
           <tbody>
             <tr e:for={debit of unmatched.debitsWithoutPayRun}>
               <TableCell class="payroll-amount">{debit.postedOn}</TableCell>
-              <TableCell wrap>{debit.description}</TableCell>
+              <TableCell wrap>{debit.description ?? ""}</TableCell>
               <TableCell align="end">{money(debit.amountCents)}</TableCell>
             </tr>
           </tbody>

@@ -10,7 +10,7 @@ export interface PayrollOptions {
 
   /**
    * A bank debit matches a pay run when it posted within this many days of
-   * the run's pay date, before or after.
+   * the day the run was paid, before or after.
    */
   matchWindowDays?: number;
 }
@@ -31,9 +31,10 @@ export interface PayrollHooks {
   providers?: PayrollProvider[];
 
   /**
-   * Called once for each pay run ever imported, inside the `db.tx()` that
-   * inserts it, so the app posts the run's journal entry in the same
-   * transaction. A throw rolls back the pay run and the rest of its file.
+   * Called once for each pay run ever stored, by `importFiles` or by
+   * `recordPayRun`, inside the `db.tx()` that inserts it, so the app posts
+   * the run's journal entry in the same transaction. A throw rolls back the
+   * pay run, and for an imported file the file and every other run of it.
    */
   onPayRun?: (payRun: PayRun) => void | Promise<void>;
 

@@ -1,14 +1,14 @@
 import "../payroll.css";
 import { Badge } from "@elements/ui/badge";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { PayRun, PayRunYear, money } from "../../models";
+import { PayRun, PayRunStatus, PayRunYear, money } from "../../models";
 
 function statusWords(payRun: PayRun): string {
-  if (payRun.status === "matched") {
+  if (payRun.status === PayRunStatus.Matched) {
     return "Matched";
   }
 
-  if (payRun.status === "none") {
+  if (payRun.status === PayRunStatus.None) {
     return "Nothing to pay";
   }
 
@@ -42,8 +42,8 @@ function statusWords(payRun: PayRun): string {
       </thead>
       <tbody>
         <tr e:for={payRun of year.payRuns}>
-          <TableCell class="payroll-amount">{payRun.payDate}</TableCell>
-          <TableCell>{payRun.provider}</TableCell>
+          <TableCell class="payroll-amount">{payRun.paidOn}</TableCell>
+          <TableCell>{payRun.vendor}</TableCell>
           <TableCell align="end">{money(payRun.grossCents)}</TableCell>
           <TableCell align="end">{money(payRun.employeeTaxesCents)}</TableCell>
           <TableCell align="end">{money(payRun.deductionsCents)}</TableCell>
@@ -52,7 +52,7 @@ function statusWords(payRun: PayRun): string {
           <TableCell align="end">{money(payRun.benefitsEmployerCents)}</TableCell>
           <TableCell align="end">{money(payRun.totalCents)}</TableCell>
           <TableCell>
-            <Badge variant={payRun.status === "waiting" ? "warning" : "success"}>{statusWords(payRun)}</Badge>
+            <Badge variant={payRun.status === PayRunStatus.Waiting ? "warning" : "success"}>{statusWords(payRun)}</Badge>
           </TableCell>
         </tr>
       </tbody>

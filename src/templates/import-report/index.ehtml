@@ -1,10 +1,10 @@
 import "../payroll.css";
 import { Badge } from "@elements/ui/badge";
-import { FileReport, ImportReport, PayRunMatch, money } from "../../models";
+import { FileReport, ImportReport, PayRunMatch, PayRunStatus, money } from "../../models";
 
-/* "ADP Payroll Summary" for a file's provider and report. */
+/* "adp Payroll Summary" for a file's vendor and report. */
 function source(file: FileReport): string {
-  return `${file.provider} ${file.report}`.trim();
+  return `${file.vendor ?? ""} ${file.report ?? ""}`.trim();
 }
 
 /* What importing the file did, as a sentence after its name. */
@@ -17,7 +17,7 @@ function fileWords(file: FileReport): string {
 }
 
 function debitWords(match: PayRunMatch): string {
-  if (match.payRun.status === "none") {
+  if (match.payRun.status === PayRunStatus.None) {
     return "nothing to pay from the bank";
   }
 
@@ -33,7 +33,7 @@ function debitWords(match: PayRunMatch): string {
 }
 
 /**
- * What an import did, file by file: the provider and report detected, the
+ * What an import did, file by file: the vendor and report detected, the
  * pay runs added and the ones skipped as already imported, each matched to
  * its bank debit or waiting for it, or the reason a file was refused.
  */
@@ -49,7 +49,7 @@ function debitWords(match: PayRunMatch): string {
 
       <ul e:if={file.added.length > 0} class="stack is-2xs">
         <li e:for={match of file.added} class="cluster is-xs">
-          <span class="payroll-amount">{match.payRun.payDate}</span>
+          <span class="payroll-amount">{match.payRun.paidOn}</span>
           <span class="payroll-amount">{money(match.payRun.totalCents)}</span>
           <Badge variant={match.matched ? "success" : "warning"}>{debitWords(match)}</Badge>
         </li>
