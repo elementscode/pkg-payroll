@@ -1,4 +1,4 @@
-import { File, Request, Response, test, equal } from "@elements/app";
+import { File, ForbiddenError, Request, Response, test, equal } from "@elements/app";
 import { configure } from "./configure";
 import { PayrollAction } from "./models";
 import load from "./pages/payroll";
@@ -35,12 +35,23 @@ async function errorOf(call: () => unknown): Promise<string> {
   return "";
 }
 
+/** Whether the call throws a ForbiddenError. */
+async function forbidden(call: () => unknown): Promise<boolean> {
+  try {
+    await call();
+  } catch (error) {
+    return error instanceof ForbiddenError;
+  }
+
+  return false;
+}
+
 test("authorize", () => {
   test("the payroll page and the rpc function refuse when the app passed no authorize", async () => {
     configure({}, { providers: [acme] });
 
-    equal((await errorOf(() => load({} as Request, {} as Response))).includes("authorize"), true);
-    equal((await errorOf(() => importDropped([]))).includes("authorize"), true);
+    equal(await forbidden(() => load({} as Request, {} as Response)), true);
+    equal(await forbidden(() => importDropped([])), true);
   });
 
   test("a hook that refuses PayrollAction.Read refuses the payroll page and allows importDropped", async () => {
@@ -84,8 +95,8 @@ test("authorize", () => {
     // The hook is typed to return a boolean. One written in JavaScript, or cast, can return nothing.
     configure({}, { providers: [acme], authorize: (() => {}) as unknown as () => boolean });
 
-    equal((await errorOf(() => load({} as Request, {} as Response))).includes("authorize"), true);
-    equal((await errorOf(() => importDropped([droppedFile()]))).includes("authorize"), true);
+    equal(await forbidden(() => load({} as Request, {} as Response)), true);
+    equal(await forbidden(() => importDropped([droppedFile()])), true);
     equal(listPayRuns().length, 0);
   });
 
@@ -114,8 +125,8 @@ test("authorize", () => {
       },
     });
 
-    equal((await errorOf(() => load({} as Request, {} as Response))).includes("authorize"), true);
-    equal((await errorOf(() => importDropped([droppedFile()]))).includes("authorize"), true);
+    equal(await forbidden(() => load({} as Request, {} as Response)), true);
+    equal(await forbidden(() => importDropped([droppedFile()])), true);
     equal(listPayRuns().length, 0);
   });
 });

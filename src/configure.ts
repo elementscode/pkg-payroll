@@ -100,33 +100,33 @@ export function payrollHooks(): PayrollHooks {
 }
 
 /**
- * Returns the value of a hook that may be async. A hook the app passes can
- * query the database, and the build then makes it async. The build awaits
- * this call, so the functions that call hooks are written like the rest of
- * the package, without `await`.
+ * Throws unless the app's `authorize` hook returns `true` for the action.
+ * No hook, a hook that returns nothing, `false` or any other value, and a
+ * hook that throws all refuse. A call of `authorize(action)` runs
+ * authorizeAsync, which the build awaits, so a hook that reads the user's
+ * roles from the database refuses before anything is loaded or written. An
+ * error the hook throws, such as an `AuthError` that sends a signed-out
+ * person to sign in, passes through unchanged.
  *
- * @redirect to=settleAsync
+ * @server
+ * @redirect to=authorizeAsync
  */
-export function settle<T>(value: T | Promise<T>): T {
-  return value as T;
-}
-
-export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
-  return await value;
+export function authorize(action: PayrollAction): void {
+  throw new Error("@elements/payroll: authorize() is called through authorizeAsync().");
 }
 
 /**
- * Throws unless the app's `authorize` hook returns `true` for the action.
- * No hook, a hook that returns nothing, `false` or any other value, and a
- * hook that throws all refuse. The hook's answer is waited for, so a hook
- * that reads the user's roles from the database refuses before anything is
- * loaded or written. An error the hook throws, such as an `AuthError` that
- * sends a signed-out person to sign in, passes through unchanged.
+ * Waits for the app's `authorize` hook and throws unless it returned true.
  *
  * @server
  */
-export function authorize(action: PayrollAction): void {
-  if (settle(hooks.authorize?.(action)) !== true) {
+export async function authorizeAsync(action: PayrollAction): Promise<void> {
+  // The one message kept says what an app with no hook has to do.
+  if (!hooks.authorize) {
     throw new ForbiddenError("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");
+  }
+
+  if ((await hooks.authorize(action)) !== true) {
+    throw new ForbiddenError();
   }
 }
