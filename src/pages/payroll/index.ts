@@ -29,7 +29,7 @@ export interface PayrollData {
  */
 export function payrollData(report?: ImportReport): PayrollData {
   return {
-    title: "Payroll",
+    title: "Pay runs",
     path: payrollOptions().path,
     vendors: (payrollHooks().providers ?? []).map((provider) => provider.vendor),
     report,

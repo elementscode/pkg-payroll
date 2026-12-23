@@ -20,7 +20,7 @@ test("payroll page", () => {
     const data = payrollData(report);
     const page = new Payroll({ data }).toHtml();
 
-    equal(data.title, "Payroll");
+    equal(data.title, "Pay runs");
     equal(data.path, "/pay");
     equal(data.vendors, ["acme"]);
     equal(data.years.some((year) => year.year === 2031), true);
