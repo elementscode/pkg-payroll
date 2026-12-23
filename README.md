@@ -11,7 +11,7 @@ from them. The app passes the providers to `configure`.
 
 ## Integration
 
-Each block below is copied from the `saas` reference app, where the build
+Each block below is copied from the `saas` scaffold, where the build
 type checks it, unless the text above the block names another file.
 
 ### Install
@@ -139,7 +139,7 @@ recognizes it.
 transaction that stores or changes the pay run, so the journal entry commits
 with the pay run. An app that passes `onPayRun` passes `onPayRunChanged`
 too. The two functions below are from `app/shared/books/pay-runs.ts` of the
-`saas` app. `payRunPosting` is the app's function that returns the journal
+`saas` scaffold. `payRunPosting` is the app's function that returns the journal
 entry of a pay run, or null for a pay run with every amount zero, and
 `rememberEntry` saves the id of the pay run's journal entry in the app's
 `payRunEntries` table.
@@ -207,7 +207,7 @@ export interface PayRunAmounts {
 the app calls, not a hook: the app's `onTransaction` hook of bank-feeds
 reports each bank debit of a payroll provider, and payroll matches the debit
 to its pay run. The lines below are from `importBankTransaction` in
-`app/shared/books/bank.ts` of the `saas` app, an `async` function.
+`app/shared/books/bank.ts` of the `saas` scaffold, an `async` function.
 `isPayrollDebit` is the app's function that reads a bank transaction's
 description. A bank transaction that leaves the account has a negative
 amount, and `reportDebit` takes the amount as a positive number.
@@ -224,7 +224,7 @@ if (transaction.amountCents < 0 && isPayrollDebit(transaction.description)) {
 ```
 
 `onMatched` reports each bank debit that is matched to a pay run. No
-reference app passes it. The call below is the one payroll's own test in
+scaffold passes it. The call below is the one payroll's own test in
 `src/test.ts` compiles, where `acme` is the test's provider: it keeps the
 pay day of the pay run and the app's id for the bank transaction.
 
@@ -247,7 +247,7 @@ configure({}, {
 
 `authorize` connects payroll to the package that signs people in. Payroll
 passes the hook a `PayrollAction` and allows the action only when the hook
-returns `true`. The `saas` app keeps one row for each action in
+returns `true`. The `saas` scaffold keeps one row for each action in
 `app/shared/guard.ts`, and `@elements/auth` checks the signed-in user's
 roles. `FINANCE` is the app's list of role names, `["employee", "finance"]`.
 
