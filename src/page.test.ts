@@ -2,6 +2,7 @@ import { test, equal } from "@elements/app";
 import { configure } from "./configure";
 import { debitWords, fileWords } from "./models";
 import { payrollData } from "./pages/payroll";
+import { Payroll } from "./pages/payroll/template";
 import { importFiles, recordPayRun, reportDebit } from "./services";
 import { PayRunTable } from "./templates/pay-run-table";
 import { APRIL_15, MARCH_14, MARCH_31, acme, acmeFile, bankId } from "./testing";
@@ -11,7 +12,7 @@ const MARCH_14_CORRECTED = "2031-03-14,800000,155000,50000,500000";
 
 test("payroll page", () => {
   test("payrollData has the years, the pay runs of the shown year with their sums, and what is not matched", async () => {
-    configure({ path: "/pay" }, { providers: [acme] });
+    configure({}, { providers: [acme] });
 
     await reportDebit({ externalId: bankId(1), postedOn: "2031-03-14", amountCents: 700000, description: "ACME PAYROLL" });
     await reportDebit({ externalId: bankId(9), postedOn: "2031-01-02", amountCents: 1234, description: "ACME FEE" });
@@ -20,7 +21,6 @@ test("payroll page", () => {
     const data = payrollData(report, 2031);
 
     equal(data.title, "Pay runs");
-    equal(data.path, "/pay");
     equal(data.report, report);
     equal(data.years.includes(2031), true);
     equal(data.year!.year, 2031);
@@ -32,19 +32,43 @@ test("payroll page", () => {
     equal(data.unmatched.debitsWithoutPayRun.map((debit) => debit.description), ["ACME FEE"]);
   });
 
-  test("the pay date of a pay run is a link only when an app gives that pay run an address", async () => {
+  test("the pay date of a pay run is a link only when the app's link for that pay run is not null", async () => {
     configure({}, { providers: [acme] });
 
     await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
 
     const year = payrollData(undefined, 2031).year!;
     const first = year.payRuns[0].id;
-    const plain = new PayRunTable({ year }).toHtml();
-    const linked = new PayRunTable({ year, links: { [first]: `/books/entries/${first}` } }).toHtml();
+    const plain = new PayRunTable({ year, link: () => null }).toHtml();
+
+    const linked = new PayRunTable({
+      year,
+      link: (id: string) => (id === first ? `/t-entry/${id}` : null),
+    }).toHtml();
 
     equal(plain.includes("<a "), false);
-    equal(linked.includes(`href='/books/entries/${first}'`), true);
-    equal(linked.split("/books/entries/").length, 2);
+    equal(linked.includes(`href='/t-entry/${first}'`), true);
+    equal(linked.split("/t-entry/").length, 2);
+  });
+
+  test("every link the page renders comes from its links, and the year select posts to the same page", async () => {
+    configure({}, { providers: [acme] });
+
+    await importFiles([acmeFile("years.csv", [MARCH_14, "2032-03-15,800000,150000,50000,500000"])]);
+
+    const html = new Payroll({
+      data: payrollData(undefined, 2031),
+      links: { payRun: (id: string) => `/t-entry/${id}` },
+    }).toHtml();
+
+    /* The value of every href and action attribute of the page. */
+    const targets = [...html.matchAll(/\s(?:href|action)=(['"])(.*?)\1/g)].map((each) => each[2]);
+
+    equal(targets.length > 0, true);
+    equal(targets.filter((each) => !each.startsWith("/t-entry/")), []);
+
+    /* The year select is drawn, in a form with no action. */
+    equal(html.includes("aria-label='Years'"), true);
   });
 
   test("payrollData shows the newest year when the year asked for has no pay run", async () => {

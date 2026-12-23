@@ -1,15 +1,23 @@
 import { Request, Response } from "@elements/app";
-import { authorize, payrollOptions } from "../../configure";
+import { authorize } from "../../configure";
 import { ImportReport, PayRunYear, PayrollAction, Unmatched } from "../../models";
 import { payRunYear, payRunYears, unmatched } from "../../services";
+
+/** The links of the payroll page, which the app passes to its template. */
+export interface PayrollLinks {
+  /**
+   * The app's own record of the pay run with the id, such as its journal
+   * entry, or null for a pay run the app has no record of. The pay date of
+   * a pay run with a link is that link, and the pay date of a pay run with
+   * null is plain text. An app with no such record passes `() => null`.
+   */
+  payRun: (id: string) => string | null;
+}
 
 /** What the payroll page shows. */
 export interface PayrollData {
   /** The page's title, for the app's <title>. */
   title: string;
-
-  /** The path the app routes the payroll page at. The link of each year starts with it. */
-  path: string;
 
   /** What the last drop did. Undefined before a drop. */
   report?: ImportReport;
@@ -20,14 +28,6 @@ export interface PayrollData {
   /** The pay runs of the year the page shows, with the year's sums. Null when no pay run is stored. */
   year: PayRunYear | null;
   unmatched: Unmatched;
-
-  /**
-   * Set by an app that links each pay run to a record of its own, such as
-   * its journal entry: the address for each pay run, by the pay run's id.
-   * The pay date of a pay run that has one is a link to it. load leaves it
-   * out, and no pay date is a link.
-   */
-  links?: Record<string, string>;
 }
 
 /**
@@ -45,7 +45,6 @@ export function payrollData(report?: ImportReport, year?: number): PayrollData {
 
   return {
     title: "Pay runs",
-    path: payrollOptions().path,
     report,
     years,
     year: shown === undefined ? null : payRunYear(shown),

@@ -29,17 +29,16 @@ each payroll provider the company downloads files from.
 
 ```jsoc config.jsoc
 payroll: {
-  path: "/b/payroll",
   matchWindowDays: 5,
 },
 ```
 
-`path` is the path the app routes the payroll page at. A bank debit matches
-a pay run when it posted within `matchWindowDays` days of the day the pay
-run was paid. Both keys work in development with no value: `path` is
-`"/payroll"` and `matchWindowDays` is 5 when the key is left out. Neither
-key needs another value in production. The package uses no key of an outside
-service, because it reads files a person downloads.
+A bank debit matches a pay run when it posted within `matchWindowDays` days
+of the day the pay run was paid. The key works in development with no value:
+`matchWindowDays` is 5 when the key is left out, and it needs no other value
+in production. No key holds a path: the app's `index.ts` decides where the
+page is. The package uses no key of an outside service, because it reads
+files a person downloads.
 
 ### Setup
 
@@ -65,7 +64,7 @@ payroll.configure(config.payroll, {
 ### Routes
 
 The package has one page and no router. The app routes the page in
-`index.ts`, at the `path` key.
+`index.ts`, at a path of its own choice.
 
 ```ts index.ts
 import payrollPage from "#app/pages/payroll";
@@ -76,12 +75,18 @@ app.route("/b/payroll", payrollPage);
 The route is a wrapper page of the app: a folder with two files. `index.ts`
 calls the package's `load(req, res)`, here with the title the app's menu
 gives the page, and `template.ehtml` holds `<html>`, the app's layout and
-the package's template. `shellFor`, `Shell`, `SiteLayout`, the favicon and
-`style.css` are the app's own files.
+the package's template. The template takes `data` and `links`. `links` has
+one member, `payRun`: a function that returns the app's own link for the pay
+run with an id, or null. The pay date of a pay run with a link is that link.
+Here the link is the journal entry the app posted for the pay run, so the
+route also passes `entries`, the id of that journal entry for each pay run
+by the pay run's id. `payRunEntryIds`, `shellFor`, `Shell`, `SiteLayout`,
+the favicon and `style.css` are the app's own files.
 
 ```ts app/pages/payroll/index.ts
 import { Request, Response } from "@elements/app";
 import load from "@elements/payroll/pages/payroll";
+import { payRunEntryIds } from "#app/shared/books/pay-runs";
 import { shellFor } from "#app/shared/shell";
 import html from "./template";
 
@@ -90,6 +95,7 @@ export default function route(req: Request, res: Response) {
     shell: shellFor(req),
     // The page's title and heading are the name the sidebar gives the page.
     data: { ...load(req, res), title: "Pay Runs" },
+    entries: payRunEntryIds(),
   });
 }
 ```
@@ -105,6 +111,7 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
 <html lang="en" class="page-payroll" (
   shell: Shell = { sidebarOpen: true, userName: "" },
   data: PayrollData,
+  entries: Record<string, string>,
 )>
   <head>
     <title>{data.title}</title>
@@ -113,11 +120,22 @@ import { SiteLayout } from "#app/shared/templates/site-layout";
   </head>
   <body>
     <SiteLayout {shell} active="payroll">
-      <Payroll {data} />
+      <Payroll
+        {data}
+        links={{
+          payRun: (id: string) => (entries[id] ? `/b/books/journal/${entries[id]}` : null),
+        }}
+      />
     </SiteLayout>
   </body>
 </html>
 ```
+
+`links` is required, so a wrapper page that leaves it out does not compile.
+An app with no record of its own for a pay run passes
+`links={{ payRun: () => null }}`, and every pay date is plain text. The year
+select is a query on the page the browser is on (`?year=2031`), so it needs
+no path.
 
 ### Menu
 
@@ -328,7 +346,6 @@ of the call are below.
 configure(opts?: PayrollOptions, hooks?: PayrollHooks): void
 
 interface PayrollOptions {
-  path?: string;             // the path the app routes the payroll page at, default "/payroll"
   matchWindowDays?: number;  // default 5
 }
 
@@ -536,19 +553,26 @@ The package has no `<html>` page and no router. The payroll page is a folder wit
 `load` function and a template, and the app routes the payroll page from a page of its own.
 `load(req, res)` is the default export of `@elements/payroll/pages/payroll`, and
 the data type is exported from the same file. The tag is exported from
-`@elements/payroll/pages/payroll/template` and takes one attribute, `data`. The
-data type has a `title` for the app's `<title>`.
+`@elements/payroll/pages/payroll/template` and takes two attributes, `data`
+and `links`. The data type has a `title` for the app's `<title>`.
 
 | Page folder | Tag | Data type | Path an app routes it at | What `load` checks |
 |---|---|---|---|---|
-| `pages/payroll` | `<Payroll>` | `PayrollData` | `<path>` | `authorize(PayrollAction.Read)` |
+| `pages/payroll` | `<Payroll>` | `PayrollData` | `/payroll` | `authorize(PayrollAction.Read)` |
+
+The path in the table is an example: the app chooses it. `links` is
+required and its type, `PayrollLinks`, is exported beside the data type. It
+has one member, `payRun: (id: string) => string | null`, the app's link for
+the pay run with the id, or null for a pay run with none. No link is built
+anywhere else in the package.
 
 The page shows the pay runs of one year. When more than one year has a pay
 run, a select of the years is over the table, and choosing a year requests
-`<path>?year=2031`. With no `year` in the query it shows the newest year.
+the same page with `?year=2031`. With no `year` in the query it shows the
+newest year.
 The page is built from the `@elements/ui` page templates: `PageHeader`,
 `FormSection` around the drop area, and `TableFrame` around each table. A pay run's notes are in a row of their own under the pay run.
-`PayrollData` is `{ title, path, report?, years: number[], year: PayRunYear | null, unmatched }`.
+`PayrollData` is `{ title, report?, years: number[], year: PayRunYear | null, unmatched }`.
 
 "Routes" in "Integration" has the two files of an app page.
 
@@ -560,12 +584,11 @@ area with what the last drop did), `ImportReportList`
 (`templates/import-report`), `PayRunTable` (`templates/pay-run-table`) and
 `UnmatchedLists` (`templates/unmatched-lists`).
 
-An app can link each pay run of the table to a record of its own, such as
-the journal entry the app posted for the pay run. The app's route sets
-`links` on the data `load` returned before it passes the data to the
-template: an address for each pay run by its id. The pay date of a pay run
-that has an address is a link to it. `PayRunTable` takes `links` as an
-attribute. With no `links` no pay date is a link.
+An app links each pay run of the table to a record of its own, such as the
+journal entry the app posted for the pay run, with `links.payRun` of the
+page. `PayRunTable` takes the same function as its required `link`
+attribute, `(payRunId: string) => string | null`. The pay date of a pay run
+whose link is not null is that link.
 
 `PayrollDrop` takes `.xlsx` and `.csv` files, several at once, and calls the
 `importDropped(files, year?)` `@rpc` function as soon as files are dropped.

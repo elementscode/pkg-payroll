@@ -5,9 +5,6 @@ import { Debit, PayRun, PayrollAction, PayrollProvider } from "./models";
  * Plain values from the app's config.jsoc, passed as `config.payroll`.
  */
 export interface PayrollOptions {
-  /** The path the app routes the payroll page at. Links in the pages start with it. */
-  path?: string;
-
   /**
    * A bank debit matches a pay run when it posted within this many days of
    * the day the run was paid, before or after.
@@ -70,7 +67,6 @@ export interface PayrollHooks {
 }
 
 const DEFAULTS: Required<PayrollOptions> = {
-  path: "/payroll",
   matchWindowDays: 5,
 };
 

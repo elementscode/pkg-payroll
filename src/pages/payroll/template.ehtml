@@ -7,7 +7,7 @@ import { ToolbarForm } from "@elements/ui/toolbar";
 import { PayRunTable } from "../../templates/pay-run-table";
 import { PayrollDrop } from "../../templates/payroll-drop";
 import { UnmatchedLists } from "../../templates/unmatched-lists";
-import type { PayrollData } from "./index";
+import type { PayrollData, PayrollLinks } from "./index";
 
 interface PayrollState {
   data: PayrollData;
@@ -24,10 +24,13 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
  * The payroll page: the one drop area with what the last drop did, the pay
  * runs of one year with totals, a select of the years when more than one has
  * a pay run, and the unmatched lists. `data` is what the page's `load`
- * returns. A drop replaces it with what `importDropped` returns.
+ * returns. A drop replaces it with what `importDropped` returns. `links`
+ * is the app's link for each pay run. The year select is a query on the
+ * page the browser is on.
  */
 <Payroll (
   data: PayrollData,
+  links: PayrollLinks,
   private state: PayrollState = { data },
 )>
   <div class="stack is-xl payroll-page">
@@ -51,7 +54,7 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
       total={state.data.year ? undefined : 0}
       emptyTitle="No pay run is imported yet."
     >
-      <ToolbarForm e:if={state.data.years.length > 1} slot="toolbar" action={state.data.path} label="Years">
+      <ToolbarForm e:if={state.data.years.length > 1} slot="toolbar" label="Years">
         <NativeSelect
           name="year"
           value={String(state.data.year?.year ?? "")}
@@ -64,7 +67,7 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
       <PayRunTable
         e:if={state.data.year}
         year={state.data.year!}
-        links={data.links ?? {}}
+        link={links.payRun}
       />
     </TableFrame>
 

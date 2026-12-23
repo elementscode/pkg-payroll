@@ -18,13 +18,14 @@ function statusWords(payRun: PayRunSummary): string {
  * The pay runs of one year as a table, newest first, with the year's totals
  * in the last row. A run with notes has them in a row of their own under it. The four headings of two words may wrap onto a second
  * line, so the ten columns fit a page 1080px wide without scrolling. In a
- * narrower frame the table scrolls sideways inside its own frame. `links`
- * has an address for a pay run by its id, and the pay date of a pay run
- * that has one is a link to it.
+ * narrower frame the table scrolls sideways inside its own frame. `link`
+ * returns the app's link for the pay run with an id, or null. The pay date
+ * of a pay run with a link is that link, and the pay date of a pay run with
+ * null is plain text.
  */
 <PayRunTable (
   year: PayRunYear,
-  links: Record<string, string> = {},
+  link: (payRunId: string) => string | null,
 )>
   <Table label={`Pay runs of ${year.year}`} class="payroll-pay-run-table">
     <table>
@@ -45,7 +46,7 @@ function statusWords(payRun: PayRunSummary): string {
       <tbody e:for={payRun of year.payRuns}>
         <tr>
           <TableCell class="tabular">
-            <a e:if={links[payRun.id]} class="link-action" href={links[payRun.id]}>{payRun.paidOn}</a>
+            <a e:if={link(payRun.id) !== null} class="link-action" href={link(payRun.id) ?? ""}>{payRun.paidOn}</a>
             <span e:else>{payRun.paidOn}</span>
           </TableCell>
           <TableCell>{payRun.vendor}</TableCell>
