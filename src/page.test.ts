@@ -51,6 +51,20 @@ test("payroll page", () => {
     equal(linked.split("/t-entry/").length, 2);
   });
 
+  test("an app with no record of a pay run passes payRun: null, and every pay date is plain text", async () => {
+    configure({}, { providers: [acme] });
+
+    await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
+
+    const data = payrollData(undefined, 2031);
+    const plain = new Payroll({ data, links: { payRun: null } }).toHtml();
+    const linked = new Payroll({ data, links: { payRun: (id: string) => `/t-entry/${id}` } }).toHtml();
+
+    equal(plain.includes("2031-03-14"), true);
+    equal(plain.includes("href="), false);
+    equal(linked.includes(`href='/t-entry/${data.year!.payRuns[0].id}'`), true);
+  });
+
   test("every link the page renders comes from its links, and the year select posts to the same page", async () => {
     configure({}, { providers: [acme] });
 

@@ -14,6 +14,11 @@ function statusWords(payRun: PayRunSummary): string {
   return "Waiting for debit";
 }
 
+/* The app's link for a pay run, or null when the app has none. */
+function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: string): string | null {
+  return link === null ? null : link(payRunId);
+}
+
 /**
  * The pay runs of one year as a table, newest first, with the year's totals
  * in the last row. A run with notes has them in a row of their own under it. The four headings of two words may wrap onto a second
@@ -21,11 +26,12 @@ function statusWords(payRun: PayRunSummary): string {
  * narrower frame the table scrolls sideways inside its own frame. `link`
  * returns the app's link for the pay run with an id, or null. The pay date
  * of a pay run with a link is that link, and the pay date of a pay run with
- * null is plain text.
+ * null is plain text. `link` itself is null in an app with no record of its
+ * own for a pay run, and every pay date is then plain text.
  */
 <PayRunTable (
   year: PayRunYear,
-  link: (payRunId: string) => string | null,
+  link: ((payRunId: string) => string | null) | null,
 )>
   <Table label={`Pay runs of ${year.year}`} class="payroll-pay-run-table">
     <table>
@@ -46,7 +52,7 @@ function statusWords(payRun: PayRunSummary): string {
       <tbody e:for={payRun of year.payRuns}>
         <tr>
           <TableCell class="tabular">
-            <a e:if={link(payRun.id) !== null} class="link-action" href={link(payRun.id) ?? ""}>{payRun.paidOn}</a>
+            <a e:if={hrefOf(link, payRun.id) !== null} class="link-action" href={hrefOf(link, payRun.id) ?? ""}>{payRun.paidOn}</a>
             <span e:else>{payRun.paidOn}</span>
           </TableCell>
           <TableCell>{payRun.vendor}</TableCell>

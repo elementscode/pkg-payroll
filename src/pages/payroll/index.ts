@@ -9,9 +9,10 @@ export interface PayrollLinks {
    * The app's own record of the pay run with the id, such as its journal
    * entry, or null for a pay run the app has no record of. The pay date of
    * a pay run with a link is that link, and the pay date of a pay run with
-   * null is plain text. An app with no such record passes `() => null`.
+   * null is plain text. An app with no such record passes `payRun: null`,
+   * and every pay date is plain text.
    */
-  payRun: (id: string) => string | null;
+  payRun: ((id: string) => string | null) | null;
 }
 
 /** What the payroll page shows. */
