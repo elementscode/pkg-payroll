@@ -1,9 +1,10 @@
-import { Request, Response, test, equal } from "@elements/app";
+import { File, Request, Response, test, equal } from "@elements/app";
 import { configure } from "./configure";
 import { PayrollAction } from "./models";
 import load from "./pages/payroll";
 import { importDropped } from "./rpc";
-import { acme } from "./testing";
+import { listFiles, listPayRuns } from "./services";
+import { MARCH_14, acme, acmeFile } from "./testing";
 
 /** An authorize hook that throws for one action and allows the others. */
 function refuse(action: PayrollAction): (asked: PayrollAction) => void {
@@ -45,5 +46,29 @@ test("authorize", () => {
 
     equal(await errorOf(() => importDropped([])), "refused");
     equal(await errorOf(() => load({} as Request, {} as Response)), "");
+  });
+
+  test("an async hook that refuses after a wait refuses the payroll page and importDropped, and no file is stored", async () => {
+    // A hook that reads the user's roles from the database answers late.
+    configure({}, {
+      providers: [acme],
+      authorize: async () => {
+        await Promise.resolve();
+
+        throw new Error("refused after a wait");
+      },
+    });
+
+    const file = acmeFile("march.csv", [MARCH_14]);
+
+    equal(await errorOf(() => load({} as Request, {} as Response)), "refused after a wait");
+
+    equal(
+      await errorOf(() => importDropped([{ name: file.name, data: file.bytes } as File])),
+      "refused after a wait",
+    );
+
+    equal(listFiles().length, 0);
+    equal(listPayRuns().length, 0);
   });
 });
