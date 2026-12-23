@@ -9,6 +9,266 @@ such as `@elements/payroll-adp` or `@elements/payroll-gusto`, exports a
 `PayrollProvider` that recognizes that provider's files and reads the pay runs
 from them. The app passes the providers to `configure`.
 
+## Integration
+
+Each block below is copied from the `saas` reference app, where the build
+type checks it, unless the text above the block names another file.
+
+### Install
+
+```bash Terminal
+elements install @elements/payroll
+elements install @elements/payroll-adp
+elements install @elements/payroll-gusto
+```
+
+Payroll reads no file without a provider package. Install the package of
+each payroll provider the company downloads files from.
+
+### Config Keys
+
+```jsoc config.jsoc
+payroll: {
+  path: "/b/payroll",
+  matchWindowDays: 5,
+},
+```
+
+`path` is the path the app routes the payroll page at. A bank debit matches
+a pay run when it posted within `matchWindowDays` days of the day the pay
+run was paid. Both keys work in development with no value: `path` is
+`"/payroll"` and `matchWindowDays` is 5 when the key is left out. Neither
+key needs another value in production. The package uses no key of an outside
+service, because it reads files a person downloads.
+
+### Setup
+
+The `configure` call goes in the app's `setup/packages.ts`, which the web
+server, the job worker and the tests all run.
+
+```ts setup/packages.ts
+import config from "#config";
+import * as payroll from "@elements/payroll";
+import { provider as adp } from "@elements/payroll-adp";
+import { provider as gusto } from "@elements/payroll-gusto";
+import { postPayRun, repostPayRun } from "#app/shared/books/pay-runs";
+import { authorizePayroll } from "#app/shared/guard";
+
+payroll.configure(config.payroll, {
+  providers: [adp, gusto],
+  authorize: authorizePayroll,
+  onPayRun: postPayRun,
+  onPayRunChanged: (run) => repostPayRun(run),
+});
+```
+
+### Routes
+
+The package has one page and no router. The app routes the page in
+`index.ts`, at the `path` key.
+
+```ts index.ts
+import payrollPage from "#app/pages/payroll";
+
+app.route("/b/payroll", payrollPage);
+```
+
+The route is a wrapper page of the app: a folder with two files. `index.ts`
+calls the package's `load(req, res)`, here with the title the app's menu
+gives the page, and `template.ehtml` holds `<html>`, the app's layout and
+the package's template. `shellFor`, `Shell`, `SiteLayout`, the favicon and
+`style.css` are the app's own files.
+
+```ts app/pages/payroll/index.ts
+import { Request, Response } from "@elements/app";
+import load from "@elements/payroll/pages/payroll";
+import { shellFor } from "#app/shared/shell";
+import html from "./template";
+
+export default function route(req: Request, res: Response) {
+  return new html({
+    shell: shellFor(req),
+    // The page's title and heading are the name the sidebar gives the page.
+    data: { ...load(req, res), title: "Pay Runs" },
+  });
+}
+```
+
+```ehtml app/pages/payroll/template.ehtml
+import "./style.css";
+import favicon from "#app/shared/assets/favicons/favicon.svg";
+import type { PayrollData } from "@elements/payroll/pages/payroll";
+import { Payroll } from "@elements/payroll/pages/payroll/template";
+import { Shell } from "#app/shared/site";
+import { SiteLayout } from "#app/shared/templates/site-layout";
+
+<html lang="en" class="page-payroll" (
+  shell: Shell = { sidebarOpen: true, userName: "" },
+  data: PayrollData,
+)>
+  <head>
+    <title>{data.title}</title>
+    <meta name="description" content="Drop a file from ADP or Gusto. Each pay run becomes a journal entry and is matched to its bank debit.">
+    <link rel="icon" type="image/svg+xml" href={favicon} />
+  </head>
+  <body>
+    <SiteLayout {shell} active="payroll">
+      <Payroll {data} />
+    </SiteLayout>
+  </body>
+</html>
+```
+
+### Menu
+
+The page has one menu entry, in the list of the app's menu file,
+`app/shared/templates/site-layout/index.ehtml`.
+
+```ts app/shared/templates/site-layout/index.ehtml
+{ page: "payroll", label: "Pay Runs", href: "/b/payroll", icon: "calendar" },
+```
+
+### Hooks
+
+`providers` connects payroll to the provider packages. Each provider package
+exports a `provider`, and a dropped file goes to the first provider that
+recognizes it.
+
+`onPayRun` and `onPayRunChanged` connect payroll to
+`@elements/accounting-ledger`. Payroll calls each hook inside the database
+transaction that stores or changes the pay run, so the journal entry commits
+with the pay run. An app that passes `onPayRun` passes `onPayRunChanged`
+too. The two functions below are from `app/shared/books/pay-runs.ts` of the
+`saas` app. `payRunPosting` is the app's function that returns the journal
+entry of a pay run, or null for a pay run with every amount zero, and
+`rememberEntry` saves the id of the pay run's journal entry in the app's
+`payRunEntries` table.
+
+```ts app/shared/books/pay-runs.ts
+import { db } from "@elements/app";
+import * as ledger from "@elements/accounting-ledger";
+import { payRunPosting } from "./postings";
+import type { PayRunAmounts } from "./postings";
+
+/** @server */
+export function postPayRun(run: PayRunAmounts): void {
+  const posting = payRunPosting(run);
+
+  if (posting) {
+    rememberEntry(run.id, ledger.post(posting));
+  }
+}
+
+/** @server */
+export function repostPayRun(run: PayRunAmounts): void {
+  const held = db.query<{ transactionId: string }>`
+    select transactionId
+    from payRunEntries
+    where payRunId = ${run.id}
+  `.first();
+
+  if (held) {
+    ledger.reverse(held.transactionId);
+  }
+
+  const posting = payRunPosting(run);
+
+  if (posting) {
+    rememberEntry(run.id, ledger.post({ ...posting, sourceId: `${run.id}:${crypto.randomUUID()}` }));
+
+    return;
+  }
+
+  db.query`
+    delete from payRunEntries
+    where payRunId = ${run.id}
+  `;
+}
+```
+
+`PayRunAmounts` is the app's type for the fields of a `PayRun` the journal
+entry needs:
+
+```ts app/shared/books/postings.ts
+export interface PayRunAmounts {
+  id: string;
+  vendor: string;
+  paidOn: string;
+  grossCents: number;
+  employerTaxesCents: number;
+  benefitsEmployerCents: number;
+
+  /** What the provider takes from the bank for this pay run. */
+  totalCents: number;
+}
+```
+
+`reportDebit` connects payroll to `@elements/bank-feeds`. It is a function
+the app calls, not a hook: the app's `onTransaction` hook of bank-feeds
+reports each bank debit of a payroll provider, and payroll matches the debit
+to its pay run. The lines below are from `importBankTransaction` in
+`app/shared/books/bank.ts` of the `saas` app, an `async` function.
+`isPayrollDebit` is the app's function that reads a bank transaction's
+description. A bank transaction that leaves the account has a negative
+amount, and `reportDebit` takes the amount as a positive number.
+
+```ts app/shared/books/bank.ts
+if (transaction.amountCents < 0 && isPayrollDebit(transaction.description)) {
+  await payroll.reportDebit({
+    externalId: transaction.id,
+    postedOn: transaction.postedOn,
+    amountCents: -transaction.amountCents,
+    description: transaction.description,
+  });
+}
+```
+
+`onMatched` reports each bank debit that is matched to a pay run. No
+reference app passes it. The call below is the one payroll's own test in
+`src/test.ts` compiles, where `acme` is the test's provider: it keeps the
+pay day of the pay run and the app's id for the bank transaction.
+
+```ts
+import { configure } from "@elements/payroll";
+import type { Debit, PayRun } from "@elements/payroll";
+
+const seen = { payRuns: [] as PayRun[], matches: [] as string[] };
+
+configure({}, {
+  providers: [acme],
+  onPayRun: (payRun: PayRun) => {
+    seen.payRuns.push(payRun);
+  },
+  onMatched: (payRun: PayRun, debit: Debit) => {
+    seen.matches.push(`${payRun.paidOn} ${debit.externalId}`);
+  },
+});
+```
+
+`authorize` connects payroll to the package that signs people in. Payroll
+passes the hook a `PayrollAction` and allows the action only when the hook
+returns `true`. The `saas` app keeps one row for each action in
+`app/shared/guard.ts`, and `@elements/auth` checks the signed-in user's
+roles. `FINANCE` is the app's list of role names, `["employee", "finance"]`.
+
+```ts app/shared/guard.ts
+import * as auth from "@elements/auth";
+import { PayrollAction } from "@elements/payroll/models";
+import { FINANCE } from "./access";
+
+const PAYROLL: Record<PayrollAction, string[]> = {
+  [PayrollAction.Read]: FINANCE,
+  [PayrollAction.Import]: FINANCE,
+};
+
+/** @server */
+export function authorizePayroll(action: PayrollAction): boolean {
+  auth.requireRoles(PAYROLL[action]);
+
+  return true;
+}
+```
+
 ## Tables
 
 All six tables are in the `payroll` schema. Money is stored in cents, as
@@ -59,7 +319,10 @@ each member is the Postgres label.
 
 `vendor` is text, because each provider package names its own vendor.
 
-## configure
+## Configuration
+
+"Integration" above has the `configure` call as an app writes it. The types
+of the call are below.
 
 ```ts
 configure(opts?: PayrollOptions, hooks?: PayrollHooks): void
@@ -77,6 +340,8 @@ interface PayrollHooks {
   authorize?: (action: PayrollAction) => boolean | Promise<boolean>;
 }
 ```
+
+## Hooks
 
 `providers` is in the hooks and not in the options, because a provider is a
 value with functions and the options are plain values from `config.jsoc`.
@@ -111,15 +376,7 @@ value with functions and the options are plain values from `config.jsoc`.
   the `@rpc` function call `authorize` first. With no `authorize` passed,
   they throw a `ForbiddenError`.
 
-  ```ts
-  authorize: (action) => {
-    requireFinance();   // throws when the user has no finance role
-
-    return true;
-  },
-  ```
-
-## Actions
+## Permissions
 
 `PayrollAction` is an enum exported from `@elements/payroll` and from
 `@elements/payroll/models`. Each function below calls the `authorize` hook
@@ -130,7 +387,9 @@ with its action as its first statement.
 | `PayrollAction.Read` | Open the payroll page and read the pay runs and the unmatched lists. | `load` of the payroll page |
 | `PayrollAction.Import` | Import dropped payroll files, which stores their pay runs. | `importDropped`, the `@rpc` function `PayrollDrop` calls |
 
-## A provider
+## Providers
+
+A provider package exports one `PayrollProvider`:
 
 ```ts
 interface PayrollProvider {
@@ -152,7 +411,7 @@ interface PayrollFile {
 }
 ```
 
-## The PayRun type
+## Types
 
 ```ts
 interface PayRun {
@@ -210,7 +469,7 @@ interface Debit {
 }
 ```
 
-## Functions
+## Exports
 
 Every function below has the `@server` build tag. `importFiles`,
 `recordPayRun` and `reportDebit` are async, because they await the app's
@@ -271,7 +530,7 @@ pay run's `matchedAt` is set.
 A pay run with a negative `totalCents` is a reversal. It matches one reported
 debit with the same negative `amountCents`.
 
-## Page
+## Pages
 
 The package has no `<html>` page and no router. The payroll page is a folder with a
 `load` function and a template, and the app routes the payroll page from a page of its own.
@@ -291,7 +550,12 @@ The page is built from the `@elements/ui` page templates: `PageHeader`,
 `FormSection` around the drop area, and `TableFrame` around each table. A pay run's notes are in a row of their own under the pay run.
 `PayrollData` is `{ title, path, report?, years: number[], year: PayRunYear | null, unmatched }`.
 
-Other exported templates: `PayrollDrop` (`templates/payroll-drop`, the drop
+"Routes" in "Integration" has the two files of an app page.
+
+## Templates
+
+The page is built from four templates, each exported from the package:
+`PayrollDrop` (`templates/payroll-drop`, the drop
 area with what the last drop did), `ImportReportList`
 (`templates/import-report`), `PayRunTable` (`templates/pay-run-table`) and
 `UnmatchedLists` (`templates/unmatched-lists`).
@@ -303,90 +567,3 @@ in the rpc message, which `server.maxUpload` in the app's `config.jsoc` limits
 to 25 MB by default. A year of pay runs from ADP is about 7 KB and from Gusto
 about 30 KB.
 
-## The app's files
-
-The `configure` call goes in the app's `setup/packages.ts`, which every process runs: the web server, the job
-worker and tests.
-
-```ts
-import * as payroll from "@elements/payroll";
-import { provider as adp } from "@elements/payroll-adp";
-import { provider as gusto } from "@elements/payroll-gusto";
-
-payroll.configure(config.payroll, {
-  providers: [adp, gusto],
-  authorize: (action) => {
-    switch (action) {
-      case payroll.PayrollAction.Read:
-        requireFinance();
-        break;
-
-      case payroll.PayrollAction.Import:
-        requireAdmin();
-        break;
-    }
-
-    return true;
-  },
-  onPayRun: (payRun) => {
-    // post the journal entry for the pay run to the ledger
-  },
-  onPayRunChanged: (payRun, previous) => {
-    // reverse the journal entry posted for previous.id, then post the entry for payRun
-  },
-  onMatched: (payRun, debit) => {
-    // mark the bank transaction with the id debit.externalId as reconciled
-  },
-});
-```
-
-The app calls `await payroll.reportDebit(...)` from its bank feed for each
-bank transaction it decides is a payroll debit.
-
-The payroll page is a page of the app, in the app's own layout:
-
-```ts
-// app/pages/payroll/index.ts
-import { Request, Response } from "@elements/app";
-import load from "@elements/payroll/pages/payroll";
-import html from "./template";
-
-export default function route(req: Request, res: Response) {
-  return new html({
-    data: load(req, res),
-  });
-}
-```
-
-```ehtml
-// app/pages/payroll/template.ehtml
-import type { PayrollData } from "@elements/payroll/pages/payroll";
-import { Payroll } from "@elements/payroll/pages/payroll/template";
-
-<html lang="en" (
-  data: PayrollData,
-)>
-  <head>
-    <title>{data.title}</title>
-  </head>
-  <body>
-    <main class="container">
-      <Payroll {data} />
-    </main>
-  </body>
-</html>
-```
-
-The route goes in `index.ts`:
-
-```ts
-app.route("/payroll", payrollPage);
-```
-
-## Node built-ins
-
-`src/xlsx.ts`, `src/xlsx-writer.ts` and `src/services.ts` import `zlib` and
-`crypto` by their plain names. A `#zlib` import redirect in `config.jsoc` is
-not resolved when the server runs (see
-`elements/notes/2026-12-22-package-system-issues.md`). Every function that
-calls `zlib` or `crypto` has the `@server` build tag.
