@@ -54,6 +54,39 @@ async function bareRun(): Promise<string> {
   return (await recordPayRun(input({ details }))).payRun.id;
 }
 
+/* Inserts a pay run of the vendor acme with no lines, straight into the table. */
+function insertRun(vendorId: string | null, label: string | null, paidOn: string, totalCents: number): void {
+  db.query`
+    insert into payroll.payRuns (
+      vendor,
+      vendorId,
+      label,
+      paidOn,
+      employees,
+      grossCents,
+      employeeTaxesCents,
+      employerTaxesCents,
+      benefitsEmployerCents,
+      deductionsCents,
+      netPayCents,
+      totalCents
+    ) values (
+      'acme',
+      ${vendorId}::text,
+      ${label}::text,
+      ${paidOn}::date,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      ${totalCents}
+    )
+  `;
+}
+
 test("payroll schema", () => {
   test("recordPayRun stores a pay run with no file and reads its details from the child tables", async () => {
     const seen: PayRun[] = [];
@@ -120,7 +153,7 @@ test("payroll schema", () => {
     configure({}, {});
 
     const zero = { ...input().details, withdrawals: [] };
-    const none = await recordPayRun(input({ totalCents: 0, details: zero }));
+    const none = await recordPayRun(input({ label: "Correction", totalCents: 0, details: zero }));
     const waiting = await recordPayRun(input());
 
     equal(none.payRun.status, PayRunStatus.None);
@@ -274,40 +307,32 @@ test("payroll schema", () => {
     equal(message.includes("pay_runs_none_unmatched"), true);
   });
 
-  test("Postgres refuses a second pay run with the same vendor, pay day and total and no vendor id", async () => {
+  test("Postgres refuses a second pay run with the same vendor, pay day and label and no vendor id, whatever its total", async () => {
     configure({}, {});
 
     await bareRun();
 
-    const message = await errorOf(() => {
-      db.query`
-        insert into payroll.payRuns (
-          vendor,
-          paidOn,
-          employees,
-          grossCents,
-          employeeTaxesCents,
-          employerTaxesCents,
-          benefitsEmployerCents,
-          deductionsCents,
-          netPayCents,
-          totalCents
-        ) values (
-          'acme',
-          '2033-05-14',
-          1,
-          0,
-          0,
-          0,
-          0,
-          0,
-          0,
-          820000
-        )
-      `;
-    });
+    equal((await errorOf(() => insertRun(null, null, "2033-05-14", 1))).includes("pay_runs_vendor_paid_on_label"), true);
+  });
 
-    equal(message.includes("pay_runs_once"), true);
+  test("Postgres stores two pay runs of one day with different labels, and refuses the same label twice", async () => {
+    configure({}, {});
+
+    await bareRun();
+
+    equal(await errorOf(() => insertRun(null, "Bonus", "2033-05-14", 1)), "");
+    equal((await errorOf(() => insertRun(null, "Bonus", "2033-05-14", 2))).includes("pay_runs_vendor_paid_on_label"), true);
+  });
+
+  test("Postgres refuses an empty label", async () => {
+    equal((await errorOf(() => insertRun(null, "", "2033-05-15", 1))).includes("pay_runs_label"), true);
+  });
+
+  test("Postgres refuses a second pay run with the same vendor and vendor id, whatever its pay day and total", async () => {
+    configure({}, {});
+
+    equal(await errorOf(() => insertRun("run-9", null, "2033-05-14", 1)), "");
+    equal((await errorOf(() => insertRun("run-9", null, "2033-06-14", 2))).includes("pay_runs_vendor_vendor_id"), true);
   });
 
   test("Postgres refuses a period that ends before it starts", async () => {

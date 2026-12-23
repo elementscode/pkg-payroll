@@ -13,7 +13,15 @@ function fileWords(file: FileReport): string {
     return `: refused. ${file.reason}`;
   }
 
-  return `: ${source(file)}. ${file.added.length} pay runs added, ${file.skipped.length} skipped as already imported.`;
+  const counts = [`${file.added.length} pay runs added`];
+
+  if (file.changed.length > 0) {
+    counts.push(`${file.changed.length} changed to the file's amounts`);
+  }
+
+  counts.push(`${file.skipped.length} skipped as already imported`);
+
+  return `: ${source(file)}. ${counts.join(", ")}.`;
 }
 
 function debitWords(match: PayRunMatch): string {
@@ -47,8 +55,8 @@ function debitWords(match: PayRunMatch): string {
         <span>{fileWords(file)}</span>
       </p>
 
-      <ul e:if={file.added.length > 0} class="stack is-2xs">
-        <li e:for={match of file.added} class="cluster is-xs">
+      <ul e:if={file.added.length + file.changed.length > 0} class="stack is-2xs">
+        <li e:for={match of [...file.added, ...file.changed]} class="cluster is-xs">
           <span class="payroll-amount">{match.payRun.paidOn}</span>
           <span class="payroll-amount">{money(match.payRun.totalCents)}</span>
           <Badge variant={match.matched ? "success" : "warning"}>{debitWords(match)}</Badge>

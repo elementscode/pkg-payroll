@@ -97,10 +97,14 @@ create table if not exists payroll.payRuns (
   -- recordPayRun, which has no file.
   fileId uuid references payroll.files (id) on delete restrict,
 
-  -- The vendor's name, such as 'adp', and its own id for the run. vendorId
+  -- The vendor's name, such as 'acme', and its own id for the run. vendorId
   -- is null when the vendor gives a run no id.
   vendor text not null,
   vendorId text,
+
+  -- The words a vendor that gives a run no id writes beside the pay day to
+  -- tell apart two runs of one day, such as 'Bonus'. Null when it writes none.
+  label text,
   paidOn date not null,
   periodStartsOn date,
   periodEndsOn date,
@@ -131,18 +135,28 @@ create table if not exists payroll.payRuns (
     end
   ) stored,
 
-  -- A pay run is recorded once: the same vendor, pay day, total and vendor
-  -- id is the same run, whichever file it came from. Two null vendor ids
-  -- count as equal.
-  constraint payRunsOnce unique nulls not distinct (vendor, paidOn, totalCents, vendorId),
   constraint payRunsVendor check (vendor <> ''),
   constraint payRunsVendorId check (vendorId <> ''),
+  constraint payRunsLabel check (label <> ''),
   constraint payRunsEmployees check (employees >= 0),
   constraint payRunsPeriod check (periodStartsOn <= periodEndsOn),
 
   -- A run the vendor takes nothing from the bank for is never matched.
   constraint payRunsNoneUnmatched check (totalCents <> 0 or matchedAt is null)
 );
+
+-- A pay run is stored once, whichever file it came from and whatever its
+-- amounts are. A run the vendor gives an id is the run with that vendor and
+-- id. A run with no vendor id is the run with that vendor, pay day and label,
+-- and two null labels count as equal. A file that gives a stored run other
+-- amounts changes that row, so one pay run is never two rows.
+create unique index if not exists payRunsVendorVendorId
+  on payroll.payRuns (vendor, vendorId)
+  where vendorId is not null;
+
+create unique index if not exists payRunsVendorPaidOnLabel
+  on payroll.payRuns (vendor, paidOn, label) nulls not distinct
+  where vendorId is null;
 
 create index if not exists payRunsFileId on payroll.payRuns (fileId);
 

@@ -17,7 +17,7 @@ All six tables are in the `payroll` schema. Money is stored in cents, as
 | Table | A row is |
 |---|---|
 | `payroll.files` | One imported file: `name`, `sha256` (unique), `vendor`, `report`. |
-| `payroll.payRuns` | One pay run: `fileId` (the file it was read from, or null), `vendor`, `vendorId`, `paidOn`, `periodStartsOn`, `periodEndsOn`, `employees`, `grossCents`, `employeeTaxesCents`, `employerTaxesCents`, `benefitsEmployerCents`, `deductionsCents`, `netPayCents`, `totalCents`, `matchedAt`, `status`. |
+| `payroll.payRuns` | One pay run: `fileId` (the file it was read from, or null), `vendor`, `vendorId`, `label`, `paidOn`, `periodStartsOn`, `periodEndsOn`, `employees`, `grossCents`, `employeeTaxesCents`, `employerTaxesCents`, `benefitsEmployerCents`, `deductionsCents`, `netPayCents`, `totalCents`, `matchedAt`, `status`. |
 | `payroll.payRunLines` | One earning, tax, deduction or benefit line of a pay run: `payRunId`, `category`, `name`, `amountCents`. Unique on `(payRunId, category, name)`. |
 | `payroll.payRunWithdrawals` | One amount the vendor takes from the bank for a pay run: `payRunId`, `kind`, `amountCents`. Unique on `(payRunId, kind)`. |
 | `payroll.payRunNotes` | One sentence about what the vendor's file does not say: `payRunId`, `position`, `note`. Unique on `(payRunId, position)`. |
@@ -31,8 +31,11 @@ bank for the pay run.
 `matched` when `matchedAt` is set, and `waiting` otherwise. No statement
 writes it.
 
-A pay run is unique on `(vendor, paidOn, totalCents, vendorId)`, and two null
-`vendorId` values count as equal.
+A pay run is stored once, whatever its amounts are. A pay run with a
+`vendorId` is unique on `(vendor, vendorId)`. A pay run with no `vendorId` is
+unique on `(vendor, paidOn, label)`, and two null `label` values count as
+equal. `label` holds the words a vendor that gives a pay run no id writes
+beside the pay day to tell apart two pay runs of one day, such as "Bonus".
 
 Deleting a pay run deletes its lines, withdrawals and notes. Postgres refuses
 to delete a file that a pay run was read from, and a pay run that a debit is
@@ -68,6 +71,7 @@ interface PayrollOptions {
 interface PayrollHooks {
   providers?: PayrollProvider[];
   onPayRun?: (payRun: PayRun) => void | Promise<void>;
+  onPayRunChanged?: (payRun: PayRun, previous: PayRun) => void | Promise<void>;
   onMatched?: (payRun: PayRun, debit: Debit) => void | Promise<void>;
   authorize?: (action: PayrollAction) => unknown;
 }
@@ -84,6 +88,18 @@ value with functions and the options are plain values from `config.jsoc`.
   rolls back the pay run. For an imported file it also rolls back the file's
   row and every other pay run of the file, and the file is reported as
   refused with the error's message.
+- `onPayRunChanged` is called when a file, or `recordPayRun`, gives a pay run
+  that is already stored other amounts, such as a corrected export. Payroll
+  changes the stored row to the new amounts and keeps its `id`, so one pay
+  run is never two rows. `payRun` is the pay run as it is stored now and
+  `previous` is the pay run as it was. The hook is called inside the
+  `db.tx()` that changes the row. The app replaces the journal entry it
+  posted in `onPayRun` there: it reverses the entry of `previous` and posts
+  the entry of `payRun`. A throw undoes the change, and the file is reported
+  as refused with the error's message. An app that passes `onPayRun` passes
+  `onPayRunChanged` too. With `onPayRun` and no `onPayRunChanged`, payroll
+  refuses a file that changes a stored pay run, because the app could not
+  correct what it recorded.
 - `onMatched` is called when a pay run is matched, once for each bank debit of
   the match, inside the `db.tx()` that records the match.
 - `authorize` is given a `PayrollAction` and throws to refuse the current
@@ -131,6 +147,7 @@ interface PayRun {
   fileId: string | null;         // the imported file, or null for recordPayRun
   vendor: string;                // "adp", "gusto"
   vendorId: string | null;       // the vendor's own id for the run, or null
+  label: string | null;          // words that tell apart two runs of one day, or null
   paidOn: string;                // "2026-12-15"
   periodStartsOn: string | null;
   periodEndsOn: string | null;
@@ -166,8 +183,8 @@ amounts the vendor takes from the bank as separate debits, and they add up to
 
 `PayRunInput` is what a provider returns for each pay run and what
 `recordPayRun` takes. It has the fields of `PayRun` without `id`, `fileId`,
-`matchedAt` and `status`. `vendorId`, `periodStartsOn` and `periodEndsOn` are
-optional.
+`matchedAt` and `status`. `vendorId`, `label`, `periodStartsOn` and
+`periodEndsOn` are optional.
 
 ```ts
 interface Debit {
@@ -188,8 +205,8 @@ hooks. Write `await` in front of a call to each.
 
 | Function | What it does |
 |---|---|
-| `importFiles(files: { name, bytes }[]): Promise<ImportReport>` | Imports each file with the provider that recognizes it. A pay run already imported is skipped. A file no provider recognizes, or one its provider cannot read, is refused with the reason and none of its pay runs is stored. Each file is one `db.tx()`. |
-| `recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun; isNew: boolean }>` | Stores a pay run that comes from no file, calls `onPayRun` inside the same `db.tx()` and matches the pay run to the debits already reported. A pay run already stored is returned with `isNew` false and `onPayRun` is not called again. `importFiles` stores each pay run of a file the same way. |
+| `importFiles(files: { name, bytes }[]): Promise<ImportReport>` | Imports each file with the provider that recognizes it. A pay run already imported with the same amounts is skipped. A pay run already imported with other amounts is changed to the file's amounts and reported to `onPayRunChanged`. A file no provider recognizes, one its provider cannot read, or one whose change cannot be made is refused with the reason and none of its pay runs is stored or changed. Each file is one `db.tx()`. The report lists `added`, `changed` and `skipped` pay runs for each file, with `addedCount`, `changedCount`, `skippedCount` and `refusedCount`. |
+| `recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun; isNew: boolean; isChanged: boolean }>` | Stores a pay run that comes from no file, calls `onPayRun` inside the same `db.tx()` and matches the pay run to the debits already reported. A pay run already stored with the same amounts is returned with `isNew` and `isChanged` false and no hook is called. A pay run already stored with other amounts is changed, `onPayRunChanged` is called, and `isChanged` is true. `importFiles` stores each pay run of a file the same way. |
 | `reportDebit({ externalId, postedOn, amountCents, description? }): Promise<Debit>` | Records a bank debit the app says is a payroll debit and matches it to its pay run when the pay run is stored. `externalId` is the app's id for the bank transaction, a uuid. The same `externalId` again changes nothing. |
 | `unmatched(): Unmatched` | `{ debitsWithoutPayRun, payRunsWithoutDebit, amountDifferences }` for a reconcile page. |
 | `listPayRuns(): PayRun[]` | Every pay run, the newest `paidOn` first. |
@@ -207,9 +224,18 @@ hooks. Write `await` in front of a call to each.
 | `readCsv(text): string[][]` | Reads CSV text into rows of fields. |
 | `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `serialToDay`, `dayToSerial` | Helpers for a provider that reads cells. |
 
-A pay run is already stored when a stored pay run has the same `vendor`,
-`paidOn`, `totalCents` and `vendorId`. `vendorId` is the vendor's own id for
-the pay run and is null when the vendor gives a pay run no id.
+A pay run with a `vendorId` is already stored when a stored pay run has the
+same `vendor` and `vendorId`. A pay run with no `vendorId` is already stored
+when a stored pay run with no `vendorId` has the same `vendor`, `paidOn` and
+`label`. The amounts are not part of the rule, so a corrected file finds the
+pay run it corrects and changes it. The books of an app that posts in
+`onPayRun` and replaces in `onPayRunChanged` never hold two entries for one
+pay run.
+
+A change is refused, and the file with it, in three cases. The stored pay run
+is matched to bank debits and the file gives it a different `totalCents`. The
+app passed `onPayRun` and no `onPayRunChanged`. The file gives one pay run
+two sets of amounts.
 
 A file with the same bytes as a file already imported is the same row of
 `payroll.files`, whatever its name.
@@ -276,6 +302,9 @@ payroll.configure(config.payroll, {
   },
   onPayRun: (payRun) => {
     // post the journal entry for the pay run to the ledger
+  },
+  onPayRunChanged: (payRun, previous) => {
+    // reverse the journal entry posted for previous.id, then post the entry for payRun
   },
   onMatched: (payRun, debit) => {
     // mark the bank transaction with the id debit.externalId as reconciled

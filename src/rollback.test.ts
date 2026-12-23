@@ -6,25 +6,38 @@ import { PayRun } from "./models";
 import { importFiles } from "./services";
 import { acme, acmeFile } from "./testing";
 
-/* Runs dated in 2032, which no other test file uses, so this file's real commits are its own. */
+/*
+ * Runs dated in 2032, which no other test file uses, so this file's real
+ * commits are its own. The last two lines are the run "rollback-1" before
+ * and after a correction that adds 5000 cents of tax.
+ */
 const JUNE_15 = "2032-06-15,800000,150000,50000,500000";
 const JUNE_30 = "2032-06-30,800000,155000,50000,505000";
+const JULY_15 = "2032-07-15,800000,150000,50000,500000,rollback-1";
+const JULY_15_CORRECTED = "2032-07-15,800000,155000,50000,500000,rollback-1";
 
-function storedRuns(): number {
-  return db.query<{ n: number }>`
-    select count(*)::int as n
+const FILES = ["rollback-june.csv", "rollback-july.csv", "rollback-july-corrected.csv", "rollback-july-twice.csv"];
+
+/* The totals of the stored pay runs that name one of this test's files, the earliest pay day first. */
+function storedTotals(): number[] {
+  return db.query<{ totalCents: number }>`
+    select r.totalCents
     from payroll.payRuns r
     join payroll.files f on f.id = r.fileId
-    where f.name = 'rollback-june.csv'
-  `.firstOrThrow().n;
+    where f.name = any(${FILES}::text[])
+    order by
+      r.paidOn,
+      r.id
+  `.all().map((row) => row.totalCents);
 }
 
-function storedFiles(): number {
-  return db.query<{ n: number }>`
-    select count(*)::int as n
+function storedFiles(): string[] {
+  return db.query<{ name: string }>`
+    select name
     from payroll.files
-    where name = 'rollback-june.csv'
-  `.firstOrThrow().n;
+    where name = any(${FILES}::text[])
+    order by name
+  `.all().map((row) => row.name);
 }
 
 /* Deleting a pay run deletes its lines, withdrawals and notes with it. */
@@ -34,13 +47,13 @@ function cleanUp(): void {
     where fileId in (
       select id
       from payroll.files
-      where name = 'rollback-june.csv'
+      where name = any(${FILES}::text[])
     )
   `;
 
   db.query`
     delete from payroll.files
-    where name = 'rollback-june.csv'
+    where name = any(${FILES}::text[])
   `;
 }
 
@@ -62,16 +75,53 @@ test("payroll rollback", () => {
     equal(report.files[0].imported, false);
     equal(report.files[0].reason, "The ledger has no Wages account.");
     equal(report.addedCount, 0);
-    equal(storedRuns(), 0);
-    equal(storedFiles(), 0);
+    equal(storedTotals(), []);
+    equal(storedFiles(), []);
 
     configure({}, { providers: [acme] });
 
     const again = await importFiles([acmeFile("rollback-june.csv", [JUNE_15, JUNE_30])]);
 
     equal(again.addedCount, 2);
-    equal(storedRuns(), 2);
-    equal(storedFiles(), 1);
+    equal(storedTotals(), [700000, 710000]);
+    equal(storedFiles(), ["rollback-june.csv"]);
+
+    cleanUp();
+  });
+
+  test("a throw from onPayRunChanged undoes the change to the stored run, and the corrected file is refused", async () => {
+    cleanUp();
+
+    configure({}, {
+      providers: [acme],
+      onPayRunChanged: () => {
+        throw new Error("The ledger's period is closed.");
+      },
+    });
+
+    await importFiles([acmeFile("rollback-july.csv", [JULY_15])]);
+
+    const corrected = await importFiles([acmeFile("rollback-july-corrected.csv", [JULY_15_CORRECTED])]);
+
+    equal(corrected.files[0].imported, false);
+    equal(corrected.files[0].reason, "The ledger's period is closed.");
+    equal(corrected.changedCount, 0);
+    equal(storedTotals(), [700000]);
+    equal(storedFiles(), ["rollback-july.csv"]);
+
+    cleanUp();
+  });
+
+  test("a file that gives one pay run two sets of amounts is refused and nothing from it is stored", async () => {
+    cleanUp();
+    configure({}, { providers: [acme] });
+
+    const report = await importFiles([acmeFile("rollback-july-twice.csv", [JULY_15, JULY_15_CORRECTED])]);
+
+    equal(report.files[0].imported, false);
+    equal(report.files[0].reason, "The file has the pay run of 2032-07-15 twice, with different amounts.");
+    equal(storedTotals(), []);
+    equal(storedFiles(), []);
 
     cleanUp();
   });

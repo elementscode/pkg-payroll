@@ -4,8 +4,9 @@ import { readCsv } from "./xlsx";
 /*
  * A provider for payroll's own tests. Its export is a CSV whose first line is
  * "ACME PAYROLL" and whose other lines are: pay day, gross, employee taxes,
- * employer taxes, net pay, each amount in cents. It takes net pay and both
- * taxes from the bank.
+ * employer taxes, net pay, each amount in cents. A line may have a sixth
+ * field, Acme's own id for the run. It takes net pay and both taxes from the
+ * bank.
  */
 export const acme: PayrollProvider = {
   vendor: "acme",
@@ -16,14 +17,15 @@ export const acme: PayrollProvider = {
 
   read(file: PayrollFile): PayrollReport {
     const payRuns = readCsv(file.text ?? "").slice(1).map((row) => {
-      if (row.length !== 5) {
+      if (row.length !== 5 && row.length !== 6) {
         throw new Error("A line of the Acme file does not have five fields.");
       }
 
-      const [paidOn, gross, employeeTaxes, employerTaxes, netPay] = row;
+      const [paidOn, gross, employeeTaxes, employerTaxes, netPay, vendorId] = row;
 
       return {
         vendor: "acme",
+        vendorId,
         paidOn,
         grossCents: Number(gross),
         employeeTaxesCents: Number(employeeTaxes),

@@ -39,6 +39,21 @@ export interface PayrollHooks {
   onPayRun?: (payRun: PayRun) => void | Promise<void>;
 
   /**
+   * Called when a file, or `recordPayRun`, gives a pay run that is already
+   * stored other amounts, such as a corrected export. Payroll changes the
+   * stored row to the new amounts and keeps its id, so the run is never
+   * stored twice. `payRun` is the run as it is stored now and `previous` is
+   * the run as it was, with the same id. It is called inside the `db.tx()`
+   * that changes the row, so the app replaces what `onPayRun` recorded for
+   * the run in the same transaction, and a throw undoes the change.
+   *
+   * An app that passes `onPayRun` passes this too. With `onPayRun` and no
+   * `onPayRunChanged`, payroll refuses a file that changes a stored run,
+   * because the app could not correct what it recorded.
+   */
+  onPayRunChanged?: (payRun: PayRun, previous: PayRun) => void | Promise<void>;
+
+  /**
    * Called when a pay run is matched, once for each bank debit of the match,
    * inside the `db.tx()` that records it.
    */

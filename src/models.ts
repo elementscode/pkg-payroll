@@ -113,6 +113,14 @@ export interface PayRunInput {
   /** The vendor's own id for the run. Left out when the vendor gives a run no id. */
   vendorId?: string;
 
+  /**
+   * The words a vendor that gives a run no id writes beside the pay day to
+   * tell apart two runs of one day, such as "Bonus". Left out when it writes
+   * none. A run with no `vendorId` is found again by its vendor, pay day
+   * and label.
+   */
+  label?: string;
+
   /** The calendar day the employees are paid. */
   paidOn: string;
   periodStartsOn?: string;
@@ -164,6 +172,9 @@ export interface PayRun {
 
   /** The vendor's own id for the run, or null when the vendor gives a run no id. */
   vendorId: string | null;
+
+  /** The words that tell the run apart from another of the same pay day, or null when the vendor writes none. */
+  label: string | null;
 
   /** The calendar day the employees are paid. */
   paidOn: string;
@@ -269,7 +280,13 @@ export interface FileReport {
   /** The pay runs this file added, each matched to its bank debits or waiting for them. */
   added: PayRunMatch[];
 
-  /** The pay runs in this file that were already imported, as they are stored. */
+  /**
+   * The pay runs that were already imported with other amounts, as they are
+   * stored now: this file's amounts replaced the stored ones.
+   */
+  changed: PayRunMatch[];
+
+  /** The pay runs in this file that were already imported with the same amounts, as they are stored. */
   skipped: PayRunMatch[];
 }
 
@@ -277,6 +294,7 @@ export interface FileReport {
 export interface ImportReport {
   files: FileReport[];
   addedCount: number;
+  changedCount: number;
   skippedCount: number;
   refusedCount: number;
 }

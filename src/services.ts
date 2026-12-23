@@ -20,6 +20,7 @@ import {
   PayrollReport,
   Unmatched,
   daysBetween,
+  money,
 } from "./models";
 import { readWorkbook } from "./xlsx";
 
@@ -35,6 +36,7 @@ const PAY_RUN = sql`
   r.fileId,
   r.vendor,
   r.vendorId,
+  r.label,
   r.paidOn::text as paidOn,
   r.periodStartsOn::text as periodStartsOn,
   r.periodEndsOn::text as periodEndsOn,
@@ -588,36 +590,224 @@ function problemWith(input: PayRunInput): string | null {
   return null;
 }
 
-/* The pay run already stored for an input: the same vendor, pay day, total and vendor id. */
-function findRecorded(input: PayRunInput): PayRun {
+/*
+ * The stored pay run an input is, locked until the transaction ends. A run
+ * the vendor gives an id is the run with that vendor and id. A run with no
+ * vendor id is the run with that vendor, pay day and label. The amounts are
+ * not part of it, so a corrected file finds the run it corrects.
+ */
+function findStored(input: PayRunInput): PayRun {
+  const vendorId = input.vendorId || null;
+
   return db.query<PayRun>`
     select ${PAY_RUN}
     from payroll.payRuns r
     where r.vendor = ${input.vendor}
-      and r.paidOn = ${input.paidOn}::date
-      and r.totalCents = ${input.totalCents}
-      and r.vendorId is not distinct from ${input.vendorId || null}::text
+      and (
+        r.vendorId = ${vendorId}::text
+        or (
+          r.vendorId is null
+          and ${vendorId}::text is null
+          and r.paidOn = ${input.paidOn}::date
+          and r.label is not distinct from ${input.label || null}::text
+        )
+      )
+    for update of r
   `.firstOrThrow();
 }
 
-/* What storing one pay run did. isNew is false when the run was already stored. */
+/* A map of line names to cents with its names in order, so two maps with the same lines compare equal. */
+function sorted(lines: Record<string, number>): [string, number][] {
+  return Object.entries(lines).toSorted(([a], [b]) => a.localeCompare(b));
+}
+
+/*
+ * Everything a file states about a pay run, as one text. A stored run and an
+ * input with the same text are the same run with the same amounts.
+ */
+function contentOf(payRun: PayRun | PayRunInput): string {
+  const details = payRun.details;
+
+  return JSON.stringify([
+    payRun.paidOn,
+    payRun.periodStartsOn ?? null,
+    payRun.periodEndsOn ?? null,
+    payRun.grossCents,
+    payRun.employeeTaxesCents,
+    payRun.employerTaxesCents,
+    payRun.benefitsEmployerCents,
+    payRun.deductionsCents,
+    payRun.netPayCents,
+    payRun.totalCents,
+    details.employees,
+    sorted(details.earnings),
+    sorted(details.employeeTaxes),
+    sorted(details.employerTaxes),
+    sorted(details.deductions),
+    sorted(details.employerBenefits),
+    details.withdrawals
+      .map((withdrawal): [string, number] => [withdrawal.kind, withdrawal.amountCents])
+      .toSorted(([a], [b]) => a.localeCompare(b)),
+    details.notes,
+  ]);
+}
+
+/* Writes the lines, withdrawals and notes of a pay run, one insert for each table. */
+function insertDetails(payRunId: string, input: PayRunInput): void {
+  const categories: LineCategory[] = [];
+  const names: string[] = [];
+  const amounts: number[] = [];
+
+  for (const [category, lines] of lineMaps(input)) {
+    for (const [name, amountCents] of Object.entries(lines)) {
+      categories.push(category);
+      names.push(name);
+      amounts.push(amountCents);
+    }
+  }
+
+  db.query`
+    insert into payroll.payRunLines (
+      payRunId,
+      category,
+      name,
+      amountCents
+    )
+    select
+      ${payRunId}::uuid,
+      line.category::payroll.lineCategory,
+      line.name,
+      line.amountCents
+    from unnest(
+      ${categories}::text[],
+      ${names}::text[],
+      ${amounts}::bigint[]
+    ) as line (category, name, amountCents)
+  `;
+
+  const withdrawals = input.details.withdrawals;
+
+  db.query`
+    insert into payroll.payRunWithdrawals (
+      payRunId,
+      kind,
+      amountCents
+    )
+    select
+      ${payRunId}::uuid,
+      withdrawal.kind::payroll.withdrawalKind,
+      withdrawal.amountCents
+    from unnest(
+      ${withdrawals.map((withdrawal) => withdrawal.kind)}::text[],
+      ${withdrawals.map((withdrawal) => withdrawal.amountCents)}::bigint[]
+    ) as withdrawal (kind, amountCents)
+  `;
+
+  db.query`
+    insert into payroll.payRunNotes (
+      payRunId,
+      position,
+      note
+    )
+    select
+      ${payRunId}::uuid,
+      note.position - 1,
+      note.note
+    from unnest(${input.details.notes}::text[]) with ordinality as note (note, position)
+  `;
+}
+
+/*
+ * Changes a stored pay run to the amounts an input gives it, and reports the
+ * change to the app's onPayRunChanged hook. The row keeps its id. It throws
+ * when the change cannot be made without leaving the app's records wrong.
+ */
+async function changePayRun(stored: PayRun, input: PayRunInput, fileId: string | null): Promise<PayRun> {
+  const hooks = payrollHooks();
+
+  if (stored.status === PayRunStatus.Matched && stored.totalCents !== input.totalCents) {
+    throw new ValidationError(
+      `The pay run of ${stored.paidOn} is matched to bank debits of ${money(stored.totalCents)}, and the file gives it a total of ${money(input.totalCents)}.`,
+    );
+  }
+
+  if (hooks.onPayRun && !hooks.onPayRunChanged) {
+    throw new Error(
+      `@elements/payroll: the file changes the pay run of ${stored.paidOn}, which is already imported. Pass an onPayRunChanged function to payroll.configure() so the app can correct what it recorded for the run.`,
+    );
+  }
+
+  db.query`
+    update payroll.payRuns
+    set
+      fileId = ${fileId}::uuid,
+      paidOn = ${input.paidOn}::date,
+      periodStartsOn = ${input.periodStartsOn ?? null}::date,
+      periodEndsOn = ${input.periodEndsOn ?? null}::date,
+      employees = ${input.details.employees},
+      grossCents = ${input.grossCents},
+      employeeTaxesCents = ${input.employeeTaxesCents},
+      employerTaxesCents = ${input.employerTaxesCents},
+      benefitsEmployerCents = ${input.benefitsEmployerCents},
+      deductionsCents = ${input.deductionsCents},
+      netPayCents = ${input.netPayCents},
+      totalCents = ${input.totalCents}
+    where id = ${stored.id}
+  `;
+
+  db.query`
+    delete from payroll.payRunLines
+    where payRunId = ${stored.id}
+  `;
+
+  db.query`
+    delete from payroll.payRunWithdrawals
+    where payRunId = ${stored.id}
+  `;
+
+  db.query`
+    delete from payroll.payRunNotes
+    where payRunId = ${stored.id}
+  `;
+
+  insertDetails(stored.id, input);
+
+  const payRun = findPayRun(stored.id);
+
+  if (hooks.onPayRunChanged) {
+    await hooks.onPayRunChanged(payRun, stored);
+  }
+
+  return await matchPayRun(payRun);
+}
+
+/*
+ * What storing one pay run did. isNew is true when the run was not stored
+ * before. isChanged is true when it was stored with other amounts, which
+ * this call replaced. Both are false when it was stored with the same amounts.
+ */
 interface Recorded {
   payRun: PayRun;
   isNew: boolean;
+  isChanged: boolean;
 }
 
 /*
  * Stores a pay run with its lines, withdrawals and notes, reports it to the
  * app's onPayRun hook, then matches it to the bank debits that are already
- * there. A run already stored is returned as it is and nothing is written.
+ * there. A run already stored with the same amounts is returned as it is and
+ * nothing is written. A run already stored with other amounts is changed to
+ * the input's. written holds the ids of the runs the caller's file has
+ * given so far: a file that gives one run two sets of amounts is refused.
  * The caller holds the transaction.
  */
-async function storePayRun(input: PayRunInput, fileId: string | null): Promise<Recorded> {
+async function storePayRun(input: PayRunInput, fileId: string | null, written: Set<string>): Promise<Recorded> {
   const inserted = db.query<{ id: string }>`
     insert into payroll.payRuns (
       fileId,
       vendor,
       vendorId,
+      label,
       paidOn,
       periodStartsOn,
       periodEndsOn,
@@ -633,6 +823,7 @@ async function storePayRun(input: PayRunInput, fileId: string | null): Promise<R
       ${fileId}::uuid,
       ${input.vendor},
       ${input.vendorId || null}::text,
+      ${input.label || null}::text,
       ${input.paidOn}::date,
       ${input.periodStartsOn ?? null}::date,
       ${input.periodEndsOn ?? null}::date,
@@ -645,59 +836,30 @@ async function storePayRun(input: PayRunInput, fileId: string | null): Promise<R
       ${input.netPayCents},
       ${input.totalCents}
     )
-    on conflict (vendor, paidOn, totalCents, vendorId) do nothing
+    on conflict do nothing
     returning id
   `.first();
 
   if (!inserted) {
-    return { payRun: findRecorded(input), isNew: false };
-  }
+    const stored = findStored(input);
 
-  for (const [category, lines] of lineMaps(input)) {
-    for (const [name, amountCents] of Object.entries(lines)) {
-      db.query`
-        insert into payroll.payRunLines (
-          payRunId,
-          category,
-          name,
-          amountCents
-        ) values (
-          ${inserted.id},
-          ${category},
-          ${name},
-          ${amountCents}
-        )
-      `;
+    if (contentOf(stored) === contentOf(input)) {
+      written.add(stored.id);
+
+      return { payRun: stored, isNew: false, isChanged: false };
     }
+
+    if (written.has(stored.id)) {
+      throw new ValidationError(`The file has the pay run of ${input.paidOn} twice, with different amounts.`);
+    }
+
+    written.add(stored.id);
+
+    return { payRun: await changePayRun(stored, input, fileId), isNew: false, isChanged: true };
   }
 
-  for (const withdrawal of input.details.withdrawals) {
-    db.query`
-      insert into payroll.payRunWithdrawals (
-        payRunId,
-        kind,
-        amountCents
-      ) values (
-        ${inserted.id},
-        ${withdrawal.kind},
-        ${withdrawal.amountCents}
-      )
-    `;
-  }
-
-  input.details.notes.forEach((note, position) => {
-    db.query`
-      insert into payroll.payRunNotes (
-        payRunId,
-        position,
-        note
-      ) values (
-        ${inserted.id},
-        ${position},
-        ${note}
-      )
-    `;
-  });
+  written.add(inserted.id);
+  insertDetails(inserted.id, input);
 
   const payRun = findPayRun(inserted.id);
   const hook = payrollHooks().onPayRun;
@@ -706,24 +868,35 @@ async function storePayRun(input: PayRunInput, fileId: string | null): Promise<R
     await hook(payRun);
   }
 
-  return { payRun: await matchPayRun(payRun), isNew: true };
+  return { payRun: await matchPayRun(payRun), isNew: true, isChanged: false };
 }
 
 /**
  * Records a pay run that comes from no file, such as one the app builds for
  * its demo data. It stores the run with its lines, withdrawals and notes,
  * calls the app's onPayRun hook inside the same `db.tx()`, and matches the
- * run to the bank debits already reported. A run already recorded (the same
- * vendor, pay day, total and vendor id) is returned as it is stored with
- * `isNew` false, and the hook is not called again. `importFiles` stores each
- * run of a file the same way.
+ * run to the bank debits already reported. `importFiles` stores each run of
+ * a file the same way.
  *
- * It throws a ValidationError when the run cannot be stored. It is an async
- * function, because it awaits the app's hooks: `await recordPayRun(input)`.
+ * A pay run is stored once. A run with a `vendorId` is the stored run with
+ * that vendor and id. A run with none is the stored run with that vendor,
+ * pay day and label. A run already stored with the same amounts is returned
+ * with `isNew` and `isChanged` false, and no hook is called. A run already
+ * stored with other amounts is changed to the new amounts under the same
+ * id, the app's onPayRunChanged hook is called inside the same `db.tx()`,
+ * and `isChanged` is true.
+ *
+ * It throws a ValidationError when the run cannot be stored, and when the
+ * stored run is matched to bank debits and the new total differs. It throws
+ * an Error when the amounts differ and the app passed `onPayRun` with no
+ * `onPayRunChanged`. It is an async function, because it awaits the app's
+ * hooks: `await recordPayRun(input)`.
  *
  * @server
  */
-export async function recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun; isNew: boolean }> {
+export async function recordPayRun(
+  input: PayRunInput,
+): Promise<{ payRun: PayRun; isNew: boolean; isChanged: boolean }> {
   const problem = problemWith(input);
 
   if (problem !== null) {
@@ -731,7 +904,7 @@ export async function recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun
   }
 
   return await db.tx(async () => {
-    return await storePayRun(input, null);
+    return await storePayRun(input, null, new Set<string>());
   });
 }
 
@@ -820,30 +993,35 @@ function recognizerOf(file: PayrollFile, providers: PayrollProvider[]): PayrollP
 }
 
 function refused(name: string, reason: string, vendor: string | null = null, report: string | null = null): FileReport {
-  return { name, imported: false, reason, vendor, report, added: [], skipped: [] };
+  return { name, imported: false, reason, vendor, report, added: [], changed: [], skipped: [] };
 }
 
-/* The ids of the pay runs one file added and the ones it found already imported. */
+/* The ids of the pay runs one file added, the ones it changed and the ones it found already imported. */
 interface StoredFile {
   added: string[];
+  changed: string[];
   skipped: string[];
 }
 
 /*
  * Stores one file and its pay runs in one transaction. The file's row is
  * written first, so each new run names it. A throw from the app's onPayRun
- * hook rolls back the file and every run of it.
+ * or onPayRunChanged hook rolls back the file and every run of it.
  */
 async function storeFile(file: DroppedFile, vendor: string, read: PayrollReport): Promise<StoredFile> {
   return await db.tx(async () => {
-    const stored: StoredFile = { added: [], skipped: [] };
+    const stored: StoredFile = { added: [], changed: [], skipped: [] };
     const fileId = fileIdOf(file, vendor, read.report);
+    const written = new Set<string>();
 
     for (const input of read.payRuns) {
-      const recorded = await storePayRun(input, fileId);
+      const recorded = await storePayRun(input, fileId, written);
 
       if (recorded.isNew) {
         stored.added.push(recorded.payRun.id);
+      }
+      else if (recorded.isChanged) {
+        stored.changed.push(recorded.payRun.id);
       }
       else {
         stored.skipped.push(recorded.payRun.id);
@@ -851,6 +1029,38 @@ async function storeFile(file: DroppedFile, vendor: string, read: PayrollReport)
     }
 
     return stored;
+  });
+}
+
+/* Each pay run of a list of ids with the bank debits matched to it, in the order of the ids. */
+function matchesOf(payRunIds: string[]): PayRunMatch[] {
+  if (payRunIds.length === 0) {
+    return [];
+  }
+
+  const payRuns = db.query<PayRun>`
+    select ${PAY_RUN}
+    from payroll.payRuns r
+    where r.id = any(${payRunIds}::uuid[])
+  `.all();
+
+  const debits = db.query<Debit>`
+    select ${DEBIT}
+    from payroll.debits
+    where payRunId = any(${payRunIds}::uuid[])
+    order by
+      postedOn,
+      id
+  `.all();
+
+  return payRunIds.map((id) => {
+    const payRun = payRuns.find((each) => each.id === id)!;
+
+    return {
+      payRun,
+      matched: payRun.status !== PayRunStatus.Waiting,
+      debits: debits.filter((debit) => debit.payRunId === id),
+    };
   });
 }
 
@@ -908,35 +1118,30 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
     return refused(file.name, messageOf(error), provider.vendor, read.report);
   }
 
-  const result: FileReport = {
+  return {
     name: file.name,
     imported: true,
     reason: null,
     vendor: provider.vendor,
     report: read.report,
-    added: [],
-    skipped: [],
+    added: matchesOf(stored.added),
+    changed: matchesOf(stored.changed),
+    skipped: matchesOf(stored.skipped),
   };
-
-  for (const id of stored.added) {
-    result.added.push(matchOf(id));
-  }
-
-  for (const id of stored.skipped) {
-    result.skipped.push(matchOf(id));
-  }
-
-  return result;
 }
 
 /**
  * Imports files downloaded from payroll providers, as they were downloaded.
  * For each file it finds the configured provider that recognizes it and
  * stores the pay runs the provider reads from it. A pay run already imported
- * (the same vendor, pay day, total and vendor id) is skipped, so importing a file
- * twice, or two files that overlap, changes nothing. A file no provider
- * recognizes, or one its provider cannot read, is refused with the reason
- * and nothing from it is stored.
+ * with the same amounts is skipped, so importing a file twice, or two files
+ * that overlap, changes nothing. A pay run already imported with other
+ * amounts, as in a corrected export, is changed to the file's amounts under
+ * the same id and reported to the app's onPayRunChanged hook, so a pay run
+ * is never stored twice. `recordPayRun` says how a stored run is found. A
+ * file no provider recognizes, one its provider cannot read, or one whose
+ * change cannot be made is refused with the reason and nothing from it is
+ * stored.
  *
  * Each file is stored in its own `db.tx()`. Call it outside a transaction:
  * inside one, a file that fails cannot be rolled back on its own. It is an
@@ -945,13 +1150,14 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
  * @server
  */
 export async function importFiles(files: DroppedFile[]): Promise<ImportReport> {
-  const report: ImportReport = { files: [], addedCount: 0, skippedCount: 0, refusedCount: 0 };
+  const report: ImportReport = { files: [], addedCount: 0, changedCount: 0, skippedCount: 0, refusedCount: 0 };
 
   for (const file of files) {
     const result = await importFile(file);
 
     report.files.push(result);
     report.addedCount += result.added.length;
+    report.changedCount += result.changed.length;
     report.skippedCount += result.skipped.length;
     report.refusedCount += result.imported ? 0 : 1;
   }
