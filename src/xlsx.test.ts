@@ -1,5 +1,5 @@
 import { test, equal } from "@elements/app";
-import { Cell, cellCents, cellText, readCsv, readWorkbook, serialToDay, sheetNamed } from "./xlsx";
+import { Cell, Sheet, SheetTable, cellCents, cellText, readCsv, readSheet, readWorkbook, serialToDay, sheetNamed } from "./xlsx";
 import { dayToSerial, writeWorkbook } from "./xlsx-writer";
 
 function text(value: string): Cell {
@@ -12,6 +12,18 @@ function number(value: number): Cell {
 
 function day(value: string): Cell {
   return { type: "date", value };
+}
+
+/* The message of the error a function throws, or "" when it throws nothing. */
+function refusal(run: () => number): string {
+  try {
+    run();
+  }
+  catch (error) {
+    return (error as Error).message;
+  }
+
+  return "";
 }
 
 test("xlsx", () => {
@@ -62,6 +74,72 @@ test("xlsx", () => {
     equal(serialToDay(0, true), "1904-01-01");
     equal(dayToSerial("2023-01-13"), 44939);
     equal(dayToSerial("1900-01-01"), 1);
+  });
+
+  test("cellCents reads an amount written as text, and a negative in parentheses", () => {
+    equal(cellCents(text("1,250.00")), 125000);
+    equal(cellCents(text("$1,250.5")), 125050);
+    equal(cellCents(text("-12.34")), -1234);
+    equal(cellCents(text("(1,234.56)")), -123456);
+    equal(cellCents(text("($0.07)")), -7);
+    equal(cellCents(text("  ")), 0);
+    equal(cellCents(null), 0);
+    equal(cellCents(undefined), 0);
+  });
+
+  test("cellCents refuses text that is not an amount, and names the text", () => {
+    equal(refusal(() => cellCents(text("n/a"))), 'The text "n/a" is not an amount.');
+    equal(refusal(() => cellCents(text("12.3.4"))), 'The text "12.3.4" is not an amount.');
+    equal(refusal(() => cellCents(text("(12"))), 'The text "(12" is not an amount.');
+    equal(refusal(() => cellCents(day("2031-03-14"))), 'The text "2031-03-14" is not an amount.');
+  });
+
+  test("a SheetTable reads cells by heading and names the row, the column and the text it cannot read", () => {
+    const sheet: Sheet = {
+      name: "runs",
+      rows: [
+        [text("Acme register")],
+        [text("Pay day"), text(" Net pay "), text("Paid")],
+        [],
+        [text("3/14/2031 - Bonus"), text("(1,000.00)"), number(12.5)],
+        [day("2031-03-31"), text("about 500"), null],
+      ],
+    };
+
+    const table = SheetTable.find(sheet, "The runs sheet of the Acme export", ["Pay day", "Net pay"])!;
+    const [first, second] = table.rows;
+
+    equal(table.rows.map((row) => row.number), [4, 5]);
+    equal(table.day(first, "Pay day"), "2031-03-14");
+    equal(table.day(second, "Pay day"), "2031-03-31");
+    equal(table.text(first, "Pay day"), "3/14/2031 - Bonus");
+    equal(table.cents(first, "Net pay"), -100000);
+    equal(table.cents(first, "Paid"), 1250);
+    equal(table.cents(second, "Paid"), 0);
+
+    equal(
+      refusal(() => table.cents(second, "Net pay")),
+      'The runs sheet of the Acme export has "about 500" in the Net pay column of row 5, and that text is not an amount.',
+    );
+
+    equal(refusal(() => table.cents(first, "Gross")), "The runs sheet of the Acme export has no Gross column.");
+    equal(SheetTable.find(sheet, "The runs sheet", ["Pay day", "Gross"]), undefined);
+  });
+
+  test("a sheet refuses a row or a cell past the end of a sheet, before it pushes empty rows for it", () => {
+    const context = { sharedStrings: [], dateStyles: [], date1904: false };
+
+    equal(readSheet('<row r="2"><c r="B2"><v>7</v></c></row>', context), [[], [null, number(7)]]);
+
+    equal(
+      refusal(() => readSheet('<row r="1048577"><c r="A1048577"><v>7</v></c></row>', context).length),
+      "The file is not an .xlsx file: a sheet has a row numbered 1048577.",
+    );
+
+    equal(
+      refusal(() => readSheet('<row r="1"><c r="XFE1"><v>7</v></c></row>', context).length),
+      "The file is not an .xlsx file: a sheet has a cell named XFE1.",
+    );
   });
 
   test("readWorkbook refuses bytes that are not a zip archive", () => {

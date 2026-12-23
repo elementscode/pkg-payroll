@@ -40,9 +40,38 @@ export function cellText(cell: Cell | undefined): string {
   return String(cell.value);
 }
 
-/** The number of a number cell, or of a string cell that holds one such as "1,250.00". 0 otherwise. */
+/* Digits with an optional minus sign and an optional decimal part: "1250", "-12.34", ".5". */
+const AMOUNT = /^-?(\d+(\.\d*)?|\.\d+)$/;
+
+/*
+ * The number an amount written as text holds, or undefined when the text is
+ * not an amount. "$1,250.00" is 1250, and "(1,234.56)" is -1234.56, because
+ * accounting notation writes a negative amount in parentheses.
+ */
+function amountOf(text: string): number | undefined {
+  let digits = text.replace(/[$,\s]/g, "");
+  let sign = 1;
+
+  if (digits.startsWith("(") && digits.endsWith(")")) {
+    digits = digits.slice(1, -1);
+    sign = -1;
+  }
+
+  if (!AMOUNT.test(digits)) {
+    return undefined;
+  }
+
+  return sign * Number(digits);
+}
+
+/**
+ * The number of a number cell, or of a string cell that holds an amount such
+ * as "1,250.00" or "(1,250.00)", which is negative. An empty cell and a cell
+ * of spaces are 0. It throws an Error that names the text when a cell holds
+ * anything else, so an amount that cannot be read is never counted as 0.
+ */
 export function cellNumber(cell: Cell | undefined): number {
-  if (!cell || cell.type === "date") {
+  if (!cell) {
     return 0;
   }
 
@@ -50,18 +79,148 @@ export function cellNumber(cell: Cell | undefined): number {
     return cell.value;
   }
 
-  const parsed = Number(cell.value.replace(/[$,\s]/g, ""));
-
-  if (Number.isNaN(parsed)) {
+  if (cell.type === "string" && cell.value.trim() === "") {
     return 0;
   }
 
-  return parsed;
+  const amount = cell.type === "string" ? amountOf(cell.value) : undefined;
+
+  if (amount === undefined) {
+    throw new Error(`The text "${cell.value}" is not an amount.`);
+  }
+
+  return amount;
 }
 
-/** A cell that holds dollars, as whole cents. */
+/** A cell that holds dollars, as whole cents. It throws as `cellNumber` does. */
 export function cellCents(cell: Cell | undefined): number {
   return Math.round(cellNumber(cell) * 100);
+}
+
+/**
+ * The calendar day of a date cell, or of a text cell that starts with a day
+ * written year first ("2031-06-13", "2031/06/13") or month first
+ * ("6/13/2031"). Undefined for any other cell.
+ */
+export function cellDay(cell: Cell | undefined): string | undefined {
+  if (!cell) {
+    return undefined;
+  }
+
+  if (cell.type === "date") {
+    return cell.value;
+  }
+
+  const text = cellText(cell).trim();
+  const yearFirst = /^(\d{4})[-/](\d{2})[-/](\d{2})/.exec(text);
+
+  if (yearFirst) {
+    return `${yearFirst[1]}-${yearFirst[2]}-${yearFirst[3]}`;
+  }
+
+  const monthFirst = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(text);
+
+  if (monthFirst) {
+    return `${monthFirst[3]}-${monthFirst[1].padStart(2, "0")}-${monthFirst[2].padStart(2, "0")}`;
+  }
+
+  return undefined;
+}
+
+/** One row under the headings of a `SheetTable`. number is the row's number in the sheet, from 1. */
+export interface SheetRow {
+  number: number;
+  cells: Cell[];
+}
+
+/**
+ * A sheet read by its column headings. `title` names the sheet in an error,
+ * as the start of a sentence: "The payrolls sheet of the Acme export".
+ * `headerRow` is the position in `sheet.rows` of the row of headings.
+ */
+export class SheetTable {
+  private columns = new Map<string, number>();
+
+  constructor(private sheet: Sheet, private title: string, private headerRow: number = 0) {
+    (sheet.rows[headerRow] ?? []).forEach((cell: Cell, column: number) => {
+      const heading = cellText(cell).trim();
+
+      if (heading !== "") {
+        this.columns.set(heading, column);
+      }
+    });
+  }
+
+  /**
+   * The table whose row of headings is the first of the sheet's first 30
+   * rows that has every one of `headings`, or undefined when no row has.
+   */
+  static find(sheet: Sheet, title: string, headings: string[]): SheetTable | undefined {
+    for (let row = 0; row < Math.min(sheet.rows.length, 30); row++) {
+      const table = new SheetTable(sheet, title, row);
+
+      if (headings.every((heading) => table.has(heading))) {
+        return table;
+      }
+    }
+
+    return undefined;
+  }
+
+  has(heading: string): boolean {
+    return this.columns.has(heading);
+  }
+
+  /** The rows under the headings that have a cell in them, each with its row number in the sheet. */
+  get rows(): SheetRow[] {
+    const rows: SheetRow[] = [];
+
+    for (let index = this.headerRow + 1; index < this.sheet.rows.length; index++) {
+      const cells = this.sheet.rows[index];
+
+      if (cells.some((cell) => cell !== null)) {
+        rows.push({ number: index + 1, cells });
+      }
+    }
+
+    return rows;
+  }
+
+  /** The cell of a row under a heading. It throws when the sheet has no such column. */
+  cell(row: SheetRow, heading: string): Cell | undefined {
+    const column = this.columns.get(heading);
+
+    if (column === undefined) {
+      throw new Error(`${this.title} has no ${heading} column.`);
+    }
+
+    return row.cells[column];
+  }
+
+  text(row: SheetRow, heading: string): string {
+    return cellText(this.cell(row, heading)).trim();
+  }
+
+  day(row: SheetRow, heading: string): string | undefined {
+    return cellDay(this.cell(row, heading));
+  }
+
+  /**
+   * The cell as whole cents. It throws an Error that names the row, the
+   * column and the text when the cell holds text that is not an amount.
+   */
+  cents(row: SheetRow, heading: string): number {
+    const cell = this.cell(row, heading);
+
+    try {
+      return cellCents(cell);
+    }
+    catch {
+      throw new Error(
+        `${this.title} has "${cellText(cell)}" in the ${heading} column of row ${row.number}, and that text is not an amount.`,
+      );
+    }
+  }
 }
 
 /* A file inside the zip, as the central directory lists it. */
@@ -380,7 +539,11 @@ function columnIndex(reference: string): number {
   return column - 1;
 }
 
-interface SheetContext {
+/* The most rows and columns the .xlsx format gives a sheet: row 1,048,576 and column XFD. */
+const MAX_ROWS = 1048576;
+const MAX_COLUMNS = 16384;
+
+export interface SheetContext {
   sharedStrings: string[];
   dateStyles: boolean[];
   date1904: boolean;
@@ -421,8 +584,12 @@ function toCell(type: string, style: number, text: string, context: SheetContext
   return { type: "number", value };
 }
 
-/* One worksheet's XML as rows of typed cells. */
-function readSheet(xml: string, context: SheetContext): Cell[][] {
+/*
+ * One worksheet's XML as rows of typed cells. It throws when a row's number
+ * or a cell's column is past the end of a sheet, before any empty row or
+ * cell is pushed for it. It is exported for this package's tests.
+ */
+export function readSheet(xml: string, context: SheetContext): Cell[][] {
   const rows: Cell[][] = [];
   let row: Cell[] = [];
   let rowNumber = 0;
@@ -440,6 +607,11 @@ function readSheet(xml: string, context: SheetContext): Cell[][] {
       if (token.name === "row") {
         const r = Number(attribute(token.attributes, "r") ?? rowNumber + 1);
 
+        /* Each row before this one is pushed as an empty row, so the number is checked first. */
+        if (!Number.isInteger(r) || r <= rowNumber || r > MAX_ROWS) {
+          throw new Error(`The file is not an .xlsx file: a sheet has a row numbered ${attribute(token.attributes, "r")}.`);
+        }
+
         rowNumber = r;
         row = [];
         column = -1;
@@ -456,6 +628,12 @@ function readSheet(xml: string, context: SheetContext): Cell[][] {
         const reference = attribute(token.attributes, "r");
 
         column = reference ? columnIndex(reference) : column + 1;
+
+        /* Each cell before this one is pushed as an empty cell, so the column is checked first. */
+        if (column < 0 || column >= MAX_COLUMNS) {
+          throw new Error(`The file is not an .xlsx file: a sheet has a cell named ${reference}.`);
+        }
+
         type = attribute(token.attributes, "t") ?? "";
         style = Number(attribute(token.attributes, "s") ?? "0");
         text = "";

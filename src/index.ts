@@ -17,5 +17,19 @@ export {
   reportDebit,
   unmatched,
 } from "./services";
-export { Cell, Sheet, Workbook, cellCents, cellNumber, cellText, readCsv, readWorkbook, serialToDay, sheetNamed } from "./xlsx";
+export {
+  Cell,
+  Sheet,
+  SheetRow,
+  SheetTable,
+  Workbook,
+  cellCents,
+  cellDay,
+  cellNumber,
+  cellText,
+  readCsv,
+  readWorkbook,
+  serialToDay,
+  sheetNamed,
+} from "./xlsx";
 export { NewSheet, dayToSerial, writeWorkbook } from "./xlsx-writer";
