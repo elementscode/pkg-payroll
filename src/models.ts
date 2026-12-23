@@ -31,7 +31,7 @@ export interface PayrollFile {
  * passes it to `payroll.configure`.
  */
 export interface PayrollProvider {
-  /** The vendor's name as it is stored: "adp", "gusto". */
+  /** The vendor's name as it is stored, such as "acme". */
   vendor: string;
 
   /** Whether the file is one of this provider's exports. */
@@ -107,7 +107,7 @@ export interface PayRunDetails {
  * cents.
  */
 export interface PayRunInput {
-  /** The vendor's name: "adp", "gusto". */
+  /** The vendor's name, such as "acme". */
   vendor: string;
 
   /** The vendor's own id for the run. Left out when the vendor gives a run no id. */
@@ -167,7 +167,7 @@ export interface PayRun {
   /** The id of the imported file the run was read from. Null for a run recorded with `recordPayRun`. */
   fileId: string | null;
 
-  /** The vendor's name: "adp", "gusto". */
+  /** The vendor's name, such as "acme". */
   vendor: string;
 
   /** The vendor's own id for the run, or null when the vendor gives a run no id. */
@@ -206,22 +206,6 @@ export interface PayRun {
   /** The instant the run's bank debits were matched to it. */
   matchedAt: Date | null;
   status: PayRunStatus;
-}
-
-/** A stored file that was imported. The same bytes are one file, whatever name they arrive under. */
-export interface ImportedFile {
-  id: string;
-  name: string;
-
-  /** The SHA-256 of the file's bytes, in hex. */
-  sha256: string;
-
-  /** The vendor of the provider that read the file. */
-  vendor: string;
-
-  /** The report the file is, as the vendor names it. */
-  report: string;
-  createdAt: Date;
 }
 
 /** A bank debit the app reports as a payroll debit. amountCents is positive for money leaving the bank. */
@@ -322,10 +306,35 @@ export interface Unmatched {
   amountDifferences: AmountDifference[];
 }
 
+/**
+ * A pay run as the pay runs page lists it: the totals the vendor's file
+ * states, the notes and the status, without the lines and withdrawals.
+ */
+export interface PayRunSummary {
+  id: string;
+  vendor: string;
+
+  /** The calendar day the employees are paid. */
+  paidOn: string;
+  grossCents: number;
+  employeeTaxesCents: number;
+  employerTaxesCents: number;
+  benefitsEmployerCents: number;
+  deductionsCents: number;
+  netPayCents: number;
+
+  /** What the vendor takes from the bank for this run. */
+  totalCents: number;
+
+  /** Sentences about what the vendor's file does not say, in their order. */
+  notes: string[];
+  status: PayRunStatus;
+}
+
 /** The pay runs of one calendar year, newest first, with their sums. */
 export interface PayRunYear {
   year: number;
-  payRuns: PayRun[];
+  payRuns: PayRunSummary[];
   grossCents: number;
   employeeTaxesCents: number;
   employerTaxesCents: number;
@@ -338,15 +347,6 @@ export interface PayRunYear {
 /** The data of the payroll page, which `PayrollDrop` passes to `onImported`. */
 export type { PayrollData } from "./pages/payroll";
 
-/**
- * What a pay run costs that the vendor does not take from the bank: gross
- * pay, employer taxes and employer benefits, less the run's total. The app
- * credits it to a liability account when it posts the run's journal entry.
- */
-export function unpaidCents(payRun: PayRun | PayRunInput): number {
-  return payRun.grossCents + payRun.employerTaxesCents + payRun.benefitsEmployerCents - payRun.totalCents;
-}
-
 const accountingDollars = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
@@ -358,7 +358,41 @@ export function money(cents: number): string {
   return accountingDollars.format(cents / 100);
 }
 
-/** The whole days from one calendar day to another. Negative when `to` is earlier. */
-export function daysBetween(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000);
+/**
+ * What importing a file did, as the words the import report writes after
+ * the file's name: the vendor and report with the counts of pay runs, or the
+ * reason the file was refused.
+ */
+export function fileWords(file: FileReport): string {
+  if (!file.imported) {
+    return `: refused. ${file.reason}`;
+  }
+
+  const source = `${file.vendor ?? ""} ${file.report ?? ""}`.trim();
+  const counts = [`${file.added.length} pay runs added`];
+
+  if (file.changed.length > 0) {
+    counts.push(`${file.changed.length} changed to the file's amounts`);
+  }
+
+  counts.push(`${file.skipped.length} skipped as already imported`);
+
+  return `: ${source}. ${counts.join(", ")}.`;
+}
+
+/** Whether a pay run's bank debits have arrived, as the words the import report writes beside the run. */
+export function debitWords(match: PayRunMatch): string {
+  if (match.payRun.status === PayRunStatus.None) {
+    return "nothing to pay from the bank";
+  }
+
+  if (!match.matched) {
+    return "waiting for its bank debit";
+  }
+
+  if (match.debits.length === 1) {
+    return `matched to the bank debit of ${match.debits[0].postedOn}`;
+  }
+
+  return `matched to ${match.debits.length} bank debits`;
 }

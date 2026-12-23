@@ -1,7 +1,16 @@
 import { test, equal } from "@elements/app";
 import { configure } from "./configure";
-import { Debit, PayRun, PayRunStatus, Unmatched, WithdrawalKind, unpaidCents } from "./models";
-import { findFile, importFiles, listPayRuns as everyPayRun, matchOf, payRunsByYear, reportDebit, unmatched as everyUnmatched } from "./services";
+import { Debit, PayRun, PayRunStatus, Unmatched, WithdrawalKind } from "./models";
+import {
+  countPayRuns,
+  importFiles,
+  listPayRuns as everyPayRun,
+  matchOf,
+  payRunYear,
+  payRunYears,
+  reportDebit,
+  unmatched as everyUnmatched,
+} from "./services";
 import { APRIL_15, MARCH_14, MARCH_31, acme, acmeFile, bankId } from "./testing";
 
 /*
@@ -68,15 +77,22 @@ test("payroll", () => {
     ]);
     equal(payRuns[1].details.notes, []);
 
-    const file = findFile(payRuns[1].fileId!);
-
-    equal(file.name, "march.csv");
-    equal(file.vendor, "acme");
-    equal(file.report, "Acme Register");
-    equal(payRuns[0].fileId, file.id);
-    equal(unpaidCents(payRuns[1]), 150000);
+    equal(payRuns[1].fileId !== null, true);
+    equal(payRuns[0].fileId, payRuns[1].fileId);
     equal(seen.payRuns.length, 2);
-    equal(payRunsByYear().find((year) => year.year === 2031)!.grossCents, 1600000);
+    equal(payRunYears().includes(2031), true);
+    equal(payRunYear(2031).grossCents, 1600000);
+    equal(payRunYear(2031).payRuns.map((payRun) => payRun.id), payRuns.map((payRun) => payRun.id));
+  });
+
+  test("countPayRuns counts the stored pay runs", async () => {
+    setUp();
+
+    const before = countPayRuns();
+
+    await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
+
+    equal(countPayRuns(), before + 2);
   });
 
   test("a file no provider recognizes is refused and nothing from it is stored", async () => {

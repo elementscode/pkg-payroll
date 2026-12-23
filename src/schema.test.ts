@@ -1,7 +1,7 @@
 import { test, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { LineCategory, PayRun, PayRunInput, PayRunStatus, WithdrawalKind } from "./models";
-import { findDebitByExternalId, findPayRun, listFiles, recordPayRun, reportDebit } from "./services";
+import { findDebitByExternalId, findPayRun, recordPayRun, reportDebit } from "./services";
 import { bankId } from "./testing";
 
 /* A pay run of an invented vendor, paid in 2033, which no other test file uses. */
@@ -107,7 +107,6 @@ test("payroll schema", () => {
     equal(findPayRun(payRun.id).details, input().details);
     equal(seen.map((each) => each.id), [payRun.id]);
     equal(seen[0].details.notes, ["The first note.", "The second note."]);
-    equal(listFiles().length, 0);
   });
 
   test("recordPayRun returns the stored pay run the second time and calls onPayRun once", async () => {

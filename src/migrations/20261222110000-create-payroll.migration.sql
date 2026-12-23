@@ -73,7 +73,7 @@ create table if not exists payroll.files (
   -- whatever name they arrive under.
   sha256 text not null,
 
-  -- The name of the vendor package that read the file, such as 'adp'.
+  -- The name of the vendor package that read the file, such as 'acme'.
   vendor text not null,
 
   -- The report the file is, as the vendor names it: 'Payroll Summary'.
@@ -294,8 +294,8 @@ create table if not exists payroll.debits (
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
 
-  -- The app's id for the bank transaction, such as a bankFeeds.transactions
-  -- id. It points at a row of another package, so it has no foreign key.
+  -- The app's id for the bank transaction. It points at a row of another
+  -- package, the app's bank transactions table, so it has no foreign key.
   externalId uuid not null,
   postedOn date not null,
 

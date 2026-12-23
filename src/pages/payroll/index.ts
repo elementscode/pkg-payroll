@@ -1,50 +1,65 @@
 import { Request, Response } from "@elements/app";
-import { authorize, payrollHooks, payrollOptions } from "../../configure";
+import { authorize, payrollOptions } from "../../configure";
 import { ImportReport, PayRunYear, PayrollAction, Unmatched } from "../../models";
-import { payRunsByYear, unmatched } from "../../services";
+import { payRunYear, payRunYears, unmatched } from "../../services";
 
 /** What the payroll page shows. */
 export interface PayrollData {
   /** The page's title, for the app's <title>. */
   title: string;
 
-  /** The path the app routes the payroll page at. */
+  /** The path the app routes the payroll page at. The link of each year starts with it. */
   path: string;
-
-  /** The vendors of the providers the app configured, for the drop area's hint. */
-  vendors: string[];
 
   /** What the last drop did. Undefined before a drop. */
   report?: ImportReport;
-  years: PayRunYear[];
+
+  /** The calendar years that have a pay run, the newest first. */
+  years: number[];
+
+  /** The pay runs of the year the page shows, with the year's sums. Null when no pay run is stored. */
+  year: PayRunYear | null;
   unmatched: Unmatched;
 }
 
 /**
- * The data of the payroll page: the pay runs by year and the unmatched
- * lists. `report` is what the last drop did, and is left out when the page
- * is first opened. It calls no `authorize`: `load` and `importDropped` do.
+ * The data of the payroll page: the years that have pay runs, the pay runs
+ * of one year and the unmatched lists. `year` is the year to show. The page
+ * shows the newest year when `year` is left out or has no pay run. `report`
+ * is what the last drop did, and is left out when the page is first opened.
+ * It calls no `authorize`: `load` and `importDropped` do.
  *
  * @server
  */
-export function payrollData(report?: ImportReport): PayrollData {
+export function payrollData(report?: ImportReport, year?: number): PayrollData {
+  const years = payRunYears();
+  const shown = years.find((each) => each === year) ?? years[0];
+
   return {
     title: "Pay runs",
     path: payrollOptions().path,
-    vendors: (payrollHooks().providers ?? []).map((provider) => provider.vendor),
     report,
-    years: payRunsByYear(),
+    years,
+    year: shown === undefined ? null : payRunYear(shown),
     unmatched: unmatched(),
   };
 }
 
+/* The first value of a query field, or "" when the query has none. */
+function one(value: string | string[] | undefined): string {
+  return (Array.isArray(value) ? value[0] : value) ?? "";
+}
+
 /**
- * Loads the payroll page. It calls `authorize(PayrollAction.Read)` first. It
- * has a route's signature, so it can call redirect(), throw a not-found
- * error, or set a status, cookie or header.
+ * Loads the payroll page. It calls `authorize(PayrollAction.Read)` first.
+ * The query's `year` is the year whose pay runs the page shows. It has a
+ * route's signature, so it can call redirect(), throw a not-found error, or
+ * set a status, cookie or header.
  */
 export default function load(req: Request, res: Response): PayrollData {
   authorize(PayrollAction.Read);
 
-  return payrollData();
+  const year = Number(one((req.query ?? {}).year));
+
+  return payrollData(undefined, Number.isInteger(year) ? year : undefined);
 }

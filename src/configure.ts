@@ -25,15 +25,15 @@ export interface PayrollOptions {
 export interface PayrollHooks {
   /**
    * The provider readers, each exported by a provider package:
-   * `providers: [adp.provider, gusto.provider]`. A dropped file goes to the
+   * `providers: [acme.provider]`. A dropped file goes to the
    * first one whose `recognizes` returns true.
    */
   providers?: PayrollProvider[];
 
   /**
    * Called once for each pay run ever stored, by `importFiles` or by
-   * `recordPayRun`, inside the `db.tx()` that inserts it, so the app posts
-   * the run's journal entry in the same transaction. A throw rolls back the
+   * `recordPayRun`, inside the `db.tx()` that inserts it, so what the app
+   * writes for the run is in the same transaction. A throw rolls back the
    * pay run, and for an imported file the file and every other run of it.
    */
   onPayRun?: (payRun: PayRun) => void | Promise<void>;

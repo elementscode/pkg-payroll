@@ -1,9 +1,8 @@
-import "../payroll.css";
 import { Badge } from "@elements/ui/badge";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { PayRun, PayRunStatus, PayRunYear, money } from "../../models";
+import { PayRunStatus, PayRunSummary, PayRunYear, money } from "../../models";
 
-function statusWords(payRun: PayRun): string {
+function statusWords(payRun: PayRunSummary): string {
   if (payRun.status === PayRunStatus.Matched) {
     return "Matched";
   }
@@ -17,7 +16,7 @@ function statusWords(payRun: PayRun): string {
 
 /**
  * The pay runs of one year as a table, newest first, with the year's totals
- * in the last row. The four headings of two words may wrap onto a second
+ * in the last row. A run with notes has them in a row of their own under it. The four headings of two words may wrap onto a second
  * line, so the ten columns fit a page 1080px wide without scrolling. In a
  * narrower frame the table scrolls sideways inside its own frame.
  */
@@ -40,9 +39,9 @@ function statusWords(payRun: PayRun): string {
           <TableHead>Bank debit</TableHead>
         </tr>
       </thead>
-      <tbody>
-        <tr e:for={payRun of year.payRuns}>
-          <TableCell class="payroll-amount">{payRun.paidOn}</TableCell>
+      <tbody e:for={payRun of year.payRuns}>
+        <tr>
+          <TableCell class="tabular">{payRun.paidOn}</TableCell>
           <TableCell>{payRun.vendor}</TableCell>
           <TableCell align="end">{money(payRun.grossCents)}</TableCell>
           <TableCell align="end">{money(payRun.employeeTaxesCents)}</TableCell>
@@ -54,6 +53,9 @@ function statusWords(payRun: PayRun): string {
           <TableCell>
             <Badge variant={payRun.status === PayRunStatus.Waiting ? "warning" : "success"}>{statusWords(payRun)}</Badge>
           </TableCell>
+        </tr>
+        <tr e:if={payRun.notes.length > 0}>
+          <TableCell colspan={10} wrap class="text-ink-soft">{payRun.notes.join(" ")}</TableCell>
         </tr>
       </tbody>
       <tfoot>

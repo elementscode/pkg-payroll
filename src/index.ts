@@ -2,17 +2,16 @@ export { configure, PayrollHooks, PayrollOptions } from "./configure";
 export * from "./models";
 export { payrollData } from "./pages/payroll";
 export {
+  countPayRuns,
   debitsOf,
   findDebit,
   findDebitByExternalId,
-  findFile,
   findPayRun,
   importFiles,
-  listDebits,
-  listFiles,
   listPayRuns,
   matchOf,
-  payRunsByYear,
+  payRunYear,
+  payRunYears,
   recordPayRun,
   reportDebit,
   unmatched,

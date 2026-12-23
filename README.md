@@ -35,7 +35,8 @@ A pay run is stored once, whatever its amounts are. A pay run with a
 `vendorId` is unique on `(vendor, vendorId)`. A pay run with no `vendorId` is
 unique on `(vendor, paidOn, label)`, and two null `label` values count as
 equal. `label` holds the words a vendor that gives a pay run no id writes
-beside the pay day to tell apart two pay runs of one day, such as "Bonus".
+after the pay day in its file to tell apart two pay runs of one day, such as
+"Bonus".
 
 Deleting a pay run deletes its lines, withdrawals and notes. Postgres refuses
 to delete a file that a pay run was read from, and a pay run that a debit is
@@ -81,10 +82,12 @@ interface PayrollHooks {
 value with functions and the options are plain values from `config.jsoc`.
 
 - `onPayRun` is called once for each pay run ever stored, by `importFiles` or
-  by `recordPayRun`, inside the `db.tx()` that inserts the pay run. The app posts the journal entry there:
-  debit wages (`grossCents`), employer taxes (`employerTaxesCents`) and
-  employer benefits (`benefitsEmployerCents`), credit Payroll clearing for
-  `totalCents`, and credit a liability for `unpaidCents(payRun)`. A throw
+  by `recordPayRun`, inside the `db.tx()` that inserts the pay run. An app
+  that keeps books posts the journal entry there: debit wages
+  (`grossCents`), employer taxes (`employerTaxesCents`) and employer
+  benefits (`benefitsEmployerCents`), credit a clearing account for
+  `totalCents`, and credit a liability for the rest, which is `grossCents +
+  employerTaxesCents + benefitsEmployerCents - totalCents`. A throw
   rolls back the pay run. For an imported file it also rolls back the file's
   row and every other pay run of the file, and the file is reported as
   refused with the error's message.
@@ -219,20 +222,25 @@ hooks. Write `await` in front of a call to each.
 | `recordPayRun(input: PayRunInput): Promise<{ payRun: PayRun; isNew: boolean; isChanged: boolean }>` | Stores a pay run that comes from no file, calls `onPayRun` inside the same `db.tx()` and matches the pay run to the debits already reported. A pay run already stored with the same amounts is returned with `isNew` and `isChanged` false and no hook is called. A pay run already stored with other amounts is changed, `onPayRunChanged` is called, and `isChanged` is true. `importFiles` stores each pay run of a file the same way. |
 | `reportDebit({ externalId, postedOn, amountCents, description? }): Promise<Debit>` | Records a bank debit the app says is a payroll debit and matches it to its pay run when the pay run is stored. `externalId` is the app's id for the bank transaction, a uuid. The same `externalId` again changes nothing. |
 | `unmatched(): Unmatched` | `{ debitsWithoutPayRun, payRunsWithoutDebit, amountDifferences }` for a reconcile page. |
-| `listPayRuns(): PayRun[]` | Every pay run, the newest `paidOn` first. |
-| `payRunsByYear(): PayRunYear[]` | The pay runs grouped by year, each year with its sums. |
+| `listPayRuns(): PayRun[]` | Every pay run with its details, the newest `paidOn` first. |
+| `countPayRuns(): number` | The number of stored pay runs. |
+| `payRunYears(): number[]` | The calendar years that have a pay run, the newest first. |
+| `payRunYear(year): PayRunYear` | The pay runs paid in one year as `PayRunSummary` rows (the totals, the notes and the status, with no lines), the newest first, with the year's sums. |
 | `findPayRun(id): PayRun` | The pay run with an id. |
 | `matchOf(payRunId): PayRunMatch` | A pay run with the bank debits matched to it. |
 | `debitsOf(payRunId): Debit[]` | The bank debits matched to a pay run. |
-| `listDebits(): Debit[]`, `findDebit(id): Debit` | The bank debits the app reported. `findDebit` takes payroll's own id. |
+| `findDebit(id): Debit` | The bank debit with payroll's own id. |
 | `findDebitByExternalId(externalId): Debit` | The bank debit with the id the app gave it in `reportDebit`. |
-| `listFiles(): ImportedFile[]`, `findFile(id): ImportedFile` | The imported files: `id`, `name`, `sha256`, `vendor`, `report`, `createdAt`. `findFile(payRun.fileId)` is the file a pay run was read from. |
-| `unpaidCents(payRun): number` | Gross pay, employer taxes and employer benefits, less `totalCents`: what the vendor does not take from the bank. |
-| `payrollData(report?): PayrollData` | The data of the payroll page, with no `authorize` call. `report` is what the last drop did. |
+| `payrollData(report?, year?): PayrollData` | The data of the payroll page, with no `authorize` call. `report` is what the last drop did. `year` is the year to show, and the newest year is shown when it is left out or has no pay run. |
+| `fileWords(file: FileReport): string`, `debitWords(match: PayRunMatch): string` | The words the import report writes for a file and for a pay run's bank debits. |
 | `readWorkbook(bytes): Workbook` | Reads an `.xlsx` file into sheets of typed cells: a string, a number, or a date as `"2026-12-15"`. |
 | `writeWorkbook(sheets): Uint8Array` | Writes sheets to the bytes of an `.xlsx` file. A test calls `writeWorkbook` to build a file in a provider's layout. |
 | `readCsv(text): string[][]` | Reads CSV text into rows of fields. |
-| `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `serialToDay`, `dayToSerial` | Helpers for a provider that reads cells. |
+| `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `cellDay`, `serialToDay`, `dayToSerial` | Helpers for a provider that reads cells. `cellNumber` and `cellCents` read `"(1,234.56)"` as a negative amount, read an empty cell as 0, and throw an `Error` that names the text when a cell holds text that is not an amount. `cellDay` reads a date cell, or text that starts with `2031-06-13`, `2031/06/13` or `6/13/2031`. |
+| `new SheetTable(sheet, title, headerRow?)`, `SheetTable.find(sheet, title, headings)` | A sheet read by its column headings: `rows` (each with its row number in the sheet), `has(heading)`, `cell`, `text`, `day` and `cents(row, heading)`. `title` starts each error, such as "The payrolls sheet of the Acme export". `cents` throws an `Error` that names the row, the column and the text when the text is not an amount, and `importFiles` refuses the file with that message. |
+
+`readWorkbook` refuses a file whose sheet has a row numbered past 1,048,576
+or a cell in a column past 16,384, which are the limits of the `.xlsx` format.
 
 A pay run with a `vendorId` is already stored when a stored pay run has the
 same `vendor` and `vendorId`. A pay run with no `vendorId` is already stored
@@ -276,13 +284,19 @@ data type has a `title` for the app's `<title>`.
 |---|---|---|---|---|
 | `pages/payroll` | `<Payroll>` | `PayrollData` | `<path>` | `authorize(PayrollAction.Read)` |
 
+The page shows the pay runs of one year, and a link for each other year that
+has a pay run: `<path>?year=2031`. With no `year` in the query it shows the
+newest year. A pay run's notes are in a row of their own under the pay run.
+`PayrollData` is `{ title, path, report?, years: number[], year: PayRunYear | null, unmatched }`.
+
 Other exported templates: `PayrollDrop` (`templates/payroll-drop`, the drop
 area with what the last drop did), `ImportReportList`
 (`templates/import-report`), `PayRunTable` (`templates/pay-run-table`) and
 `UnmatchedLists` (`templates/unmatched-lists`).
 
 `PayrollDrop` takes `.xlsx` and `.csv` files, several at once, and calls the
-`importDropped` `@rpc` function as soon as files are dropped. The files travel
+`importDropped(files, year?)` `@rpc` function as soon as files are dropped.
+Its `year` attribute is the year the page shows. The files travel
 in the rpc message, which `server.maxUpload` in the app's `config.jsoc` limits
 to 25 MB by default. A year of pay runs from ADP is about 7 KB and from Gusto
 about 30 KB.

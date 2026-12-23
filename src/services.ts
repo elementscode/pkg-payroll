@@ -1,5 +1,5 @@
 import { createHash } from "#crypto";
-import { ValidationError, db, sql } from "@elements/app";
+import { Sql, ValidationError, db, sql } from "@elements/app";
 import { payrollHooks, payrollOptions } from "./configure";
 import {
   AmountDifference,
@@ -7,19 +7,18 @@ import {
   DroppedFile,
   FileReport,
   ImportReport,
-  ImportedFile,
   LineCategory,
   NewDebit,
   PayRun,
   PayRunInput,
   PayRunMatch,
   PayRunStatus,
+  PayRunSummary,
   PayRunYear,
   PayrollFile,
   PayrollProvider,
   PayrollReport,
   Unmatched,
-  daysBetween,
   money,
 } from "./models";
 import { readWorkbook } from "./xlsx";
@@ -114,14 +113,16 @@ const DEBIT = sql`
   payRunId
 `;
 
-const FILE = sql`
-  id,
-  name,
-  sha256,
-  vendor,
-  report,
-  createdAt
-`;
+/*
+ * The one rule for "within the match window": a calendar day is at most
+ * matchWindowDays before or after another. day and other are each a date
+ * column or a date value.
+ */
+function withinWindow(day: Sql, other: Sql): Sql {
+  const window = payrollOptions().matchWindowDays;
+
+  return sql`${day} between ${other} - ${window}::int and ${other} + ${window}::int`;
+}
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,63 +158,89 @@ export function findPayRun(id: string): PayRun {
 }
 
 /**
- * The pay runs grouped by the calendar year they were paid in, the newest
- * year first, each year with the sums of its runs.
+ * The number of stored pay runs.
  *
  * @server
  */
-export function payRunsByYear(): PayRunYear[] {
-  const years: PayRunYear[] = [];
+export function countPayRuns(): number {
+  return db.query<{ n: number }>`
+    select count(*)::int as n
+    from payroll.payRuns
+  `.firstOrThrow().n;
+}
 
-  for (const payRun of listPayRuns()) {
-    const year = Number(payRun.paidOn.slice(0, 4));
-    let group = years[years.length - 1];
+/**
+ * The calendar years that have a pay run, the newest first.
+ *
+ * @server
+ */
+export function payRunYears(): number[] {
+  return db.query<{ year: number }>`
+    select distinct extract(year from paidOn)::int as year
+    from payroll.payRuns
+    order by year desc
+  `.all().map((row) => row.year);
+}
 
-    if (!group || group.year !== year) {
-      group = {
-        year,
-        payRuns: [],
-        grossCents: 0,
-        employeeTaxesCents: 0,
-        employerTaxesCents: 0,
-        benefitsEmployerCents: 0,
-        deductionsCents: 0,
-        netPayCents: 0,
-        totalCents: 0,
-      };
+/**
+ * The pay runs paid in one calendar year, the newest pay day first, with the
+ * sums of the year. Each run has its totals and notes, and no lines.
+ *
+ * @server
+ */
+export function payRunYear(year: number): PayRunYear {
+  const payRuns = db.query<PayRunSummary>`
+    select
+      r.id,
+      r.vendor,
+      r.paidOn::text as paidOn,
+      r.grossCents,
+      r.employeeTaxesCents,
+      r.employerTaxesCents,
+      r.benefitsEmployerCents,
+      r.deductionsCents,
+      r.netPayCents,
+      r.totalCents,
+      (
+        select coalesce(jsonb_agg(n.note order by n.position), '[]'::jsonb)
+        from payroll.payRunNotes n
+        where n.payRunId = r.id
+      ) as notes,
+      r.status
+    from payroll.payRuns r
+    where r.paidOn >= make_date(${year}::int, 1, 1)
+      and r.paidOn < make_date(${year}::int + 1, 1, 1)
+    order by
+      r.paidOn desc,
+      r.id desc
+  `.all();
 
-      years.push(group);
-    }
+  const sums: PayRunYear = {
+    year,
+    payRuns,
+    grossCents: 0,
+    employeeTaxesCents: 0,
+    employerTaxesCents: 0,
+    benefitsEmployerCents: 0,
+    deductionsCents: 0,
+    netPayCents: 0,
+    totalCents: 0,
+  };
 
-    group.payRuns.push(payRun);
-    group.grossCents += payRun.grossCents;
-    group.employeeTaxesCents += payRun.employeeTaxesCents;
-    group.employerTaxesCents += payRun.employerTaxesCents;
-    group.benefitsEmployerCents += payRun.benefitsEmployerCents;
-    group.deductionsCents += payRun.deductionsCents;
-    group.netPayCents += payRun.netPayCents;
-    group.totalCents += payRun.totalCents;
+  for (const payRun of payRuns) {
+    sums.grossCents += payRun.grossCents;
+    sums.employeeTaxesCents += payRun.employeeTaxesCents;
+    sums.employerTaxesCents += payRun.employerTaxesCents;
+    sums.benefitsEmployerCents += payRun.benefitsEmployerCents;
+    sums.deductionsCents += payRun.deductionsCents;
+    sums.netPayCents += payRun.netPayCents;
+    sums.totalCents += payRun.totalCents;
   }
 
-  return years;
+  return sums;
 }
 
 /* Debits */
-
-/**
- * Every bank debit the app reported, the newest first.
- *
- * @server
- */
-export function listDebits(): Debit[] {
-  return db.query<Debit>`
-    select ${DEBIT}
-    from payroll.debits
-    order by
-      postedOn desc,
-      id
-  `.all();
-}
 
 /**
  * The bank debits matched to a pay run, the earliest first.
@@ -300,13 +327,11 @@ function debitsPaying(totalCents: number, candidates: Debit[]): Debit[] | null {
 
 /* The unmatched debits posted within the match window of a calendar day, the nearest day first. */
 function unmatchedDebitsNear(day: string): Debit[] {
-  const window = payrollOptions().matchWindowDays;
-
   return db.query<Debit>`
     select ${DEBIT}
     from payroll.debits
     where payRunId is null
-      and postedOn between ${day}::date - ${window}::int and ${day}::date + ${window}::int
+      and ${withinWindow(sql`postedOn`, sql`${day}::date`)}
     order by
       abs(postedOn - ${day}::date),
       postedOn,
@@ -407,13 +432,11 @@ export async function reportDebit(debit: NewDebit): Promise<Debit> {
       return findDebitByExternalId(debit.externalId);
     }
 
-    const window = payrollOptions().matchWindowDays;
-
     const waiting = db.query<PayRun>`
       select ${PAY_RUN}
       from payroll.payRuns r
       where r.status = ${PayRunStatus.Waiting}
-        and r.paidOn between ${debit.postedOn}::date - ${window}::int and ${debit.postedOn}::date + ${window}::int
+        and ${withinWindow(sql`r.paidOn`, sql`${debit.postedOn}::date`)}
       order by
         abs(r.paidOn - ${debit.postedOn}::date),
         r.paidOn,
@@ -468,8 +491,6 @@ export function findDebitByExternalId(externalId: string): Debit {
  * @server
  */
 export function unmatched(): Unmatched {
-  const window = payrollOptions().matchWindowDays;
-
   const waiting = db.query<PayRun>`
     select ${PAY_RUN}
     from payroll.payRuns r
@@ -488,12 +509,24 @@ export function unmatched(): Unmatched {
       id
   `.all();
 
+  /* Each waiting pay run with each unmatched debit posted within the match window of its pay day. */
+  const pairs = db.query<{ payRunId: string; debitId: string }>`
+    select
+      r.id as payRunId,
+      d.id as debitId
+    from payroll.payRuns r
+    join payroll.debits d on d.payRunId is null
+      and ${withinWindow(sql`d.postedOn`, sql`r.paidOn`)}
+    where r.status = ${PayRunStatus.Waiting}
+  `.all();
+
   const near = new Set<string>();
   const payRunsWithoutDebit: PayRun[] = [];
   const amountDifferences: AmountDifference[] = [];
 
   for (const payRun of waiting) {
-    const nearby = debits.filter((debit) => Math.abs(daysBetween(payRun.paidOn, debit.postedOn)) <= window);
+    const ids = new Set(pairs.filter((pair) => pair.payRunId === payRun.id).map((pair) => pair.debitId));
+    const nearby = debits.filter((debit) => ids.has(debit.id));
 
     if (nearby.length === 0) {
       payRunsWithoutDebit.push(payRun);
@@ -909,34 +942,6 @@ export async function recordPayRun(
 }
 
 /* Files */
-
-/**
- * Every imported file, the newest first.
- *
- * @server
- */
-export function listFiles(): ImportedFile[] {
-  return db.query<ImportedFile>`
-    select ${FILE}
-    from payroll.files
-    order by
-      createdAt desc,
-      id desc
-  `.all();
-}
-
-/**
- * The imported file with an id, such as a pay run's `fileId`.
- *
- * @server
- */
-export function findFile(id: string): ImportedFile {
-  return db.query<ImportedFile>`
-    select ${FILE}
-    from payroll.files
-    where id = ${id}
-  `.firstOrThrow(`No file has the id ${id}.`);
-}
 
 /*
  * The id of the stored file with these bytes. The file is inserted the first

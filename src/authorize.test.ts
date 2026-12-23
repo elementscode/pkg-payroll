@@ -3,7 +3,7 @@ import { configure } from "./configure";
 import { PayrollAction } from "./models";
 import load from "./pages/payroll";
 import { importDropped } from "./rpc";
-import { listFiles, listPayRuns } from "./services";
+import { listPayRuns } from "./services";
 import { MARCH_14, acme, acmeFile } from "./testing";
 
 /** An authorize hook that throws for one action and allows the others by returning true. */
@@ -77,7 +77,6 @@ test("authorize", () => {
       "refused after a wait",
     );
 
-    equal(listFiles().length, 0);
     equal(listPayRuns().length, 0);
   });
 

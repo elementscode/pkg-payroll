@@ -1,49 +1,11 @@
-import "../payroll.css";
 import { Badge } from "@elements/ui/badge";
-import { FileReport, ImportReport, PayRunMatch, PayRunStatus, money } from "../../models";
-
-/* "adp Payroll Summary" for a file's vendor and report. */
-function source(file: FileReport): string {
-  return `${file.vendor ?? ""} ${file.report ?? ""}`.trim();
-}
-
-/* What importing the file did, as a sentence after its name. */
-function fileWords(file: FileReport): string {
-  if (!file.imported) {
-    return `: refused. ${file.reason}`;
-  }
-
-  const counts = [`${file.added.length} pay runs added`];
-
-  if (file.changed.length > 0) {
-    counts.push(`${file.changed.length} changed to the file's amounts`);
-  }
-
-  counts.push(`${file.skipped.length} skipped as already imported`);
-
-  return `: ${source(file)}. ${counts.join(", ")}.`;
-}
-
-function debitWords(match: PayRunMatch): string {
-  if (match.payRun.status === PayRunStatus.None) {
-    return "nothing to pay from the bank";
-  }
-
-  if (!match.matched) {
-    return "waiting for its bank debit";
-  }
-
-  if (match.debits.length === 1) {
-    return `matched to the bank debit of ${match.debits[0].postedOn}`;
-  }
-
-  return `matched to ${match.debits.length} bank debits`;
-}
+import { ImportReport, debitWords, fileWords, money } from "../../models";
 
 /**
  * What an import did, file by file: the vendor and report detected, the
- * pay runs added and the ones skipped as already imported, each matched to
- * its bank debit or waiting for it, or the reason a file was refused.
+ * pay runs added, the ones changed to the file's amounts and the ones
+ * skipped as already imported, each matched to its bank debit or waiting
+ * for it, or the reason a file was refused.
  */
 <ImportReportList (
   report: ImportReport,
@@ -57,8 +19,8 @@ function debitWords(match: PayRunMatch): string {
 
       <ul e:if={file.added.length + file.changed.length > 0} class="stack is-2xs">
         <li e:for={match of [...file.added, ...file.changed]} class="cluster is-xs">
-          <span class="payroll-amount">{match.payRun.paidOn}</span>
-          <span class="payroll-amount">{money(match.payRun.totalCents)}</span>
+          <span class="tabular">{match.payRun.paidOn}</span>
+          <span class="tabular">{money(match.payRun.totalCents)}</span>
           <Badge variant={match.matched ? "success" : "warning"}>{debitWords(match)}</Badge>
         </li>
       </ul>

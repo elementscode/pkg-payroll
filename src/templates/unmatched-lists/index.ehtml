@@ -1,4 +1,4 @@
-import "../payroll.css";
+import { Empty } from "@elements/ui/empty";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { Unmatched, money } from "../../models";
 
@@ -11,12 +11,12 @@ import { Unmatched, money } from "../../models";
   unmatched: Unmatched,
 )>
   <div class="stack is-lg payroll-unmatched">
-    <p
+    <Empty
       e:if={unmatched.amountDifferences.length + unmatched.payRunsWithoutDebit.length + unmatched.debitsWithoutPayRun.length === 0}
-      class="payroll-muted"
-    >
-      Every pay run is matched to its bank debit, and every payroll debit to its pay run.
-    </p>
+      variant="outline"
+      class="flex-none"
+      description="Every pay run is matched to its bank debit, and every payroll debit to its pay run."
+    />
 
     <section e:if={unmatched.amountDifferences.length > 0} class="stack is-sm">
       <h3>Amount differences</h3>
@@ -33,7 +33,7 @@ import { Unmatched, money } from "../../models";
           </thead>
           <tbody>
             <tr e:for={each of unmatched.amountDifferences}>
-              <TableCell class="payroll-amount">{each.payRun.paidOn}</TableCell>
+              <TableCell class="tabular">{each.payRun.paidOn}</TableCell>
               <TableCell>{each.payRun.vendor}</TableCell>
               <TableCell align="end">{money(each.payRun.totalCents)}</TableCell>
               <TableCell align="end">{money(each.payRun.totalCents + each.differenceCents)}</TableCell>
@@ -57,7 +57,7 @@ import { Unmatched, money } from "../../models";
           </thead>
           <tbody>
             <tr e:for={payRun of unmatched.payRunsWithoutDebit}>
-              <TableCell class="payroll-amount">{payRun.paidOn}</TableCell>
+              <TableCell class="tabular">{payRun.paidOn}</TableCell>
               <TableCell>{payRun.vendor}</TableCell>
               <TableCell align="end">{money(payRun.totalCents)}</TableCell>
             </tr>
@@ -79,7 +79,7 @@ import { Unmatched, money } from "../../models";
           </thead>
           <tbody>
             <tr e:for={debit of unmatched.debitsWithoutPayRun}>
-              <TableCell class="payroll-amount">{debit.postedOn}</TableCell>
+              <TableCell class="tabular">{debit.postedOn}</TableCell>
               <TableCell wrap>{debit.description ?? ""}</TableCell>
               <TableCell align="end">{money(debit.amountCents)}</TableCell>
             </tr>

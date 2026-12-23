@@ -1,4 +1,4 @@
-import "../../templates/payroll.css";
+import { Empty } from "@elements/ui/empty";
 import { PayRunTable } from "../../templates/pay-run-table";
 import { PayrollDrop } from "../../templates/payroll-drop";
 import { UnmatchedLists } from "../../templates/unmatched-lists";
@@ -10,9 +10,9 @@ interface PayrollState {
 
 /**
  * The payroll page: the one drop area with what the last drop did, the pay
- * runs by year with totals, and the unmatched lists. `data` is what the
- * page's `load` returns. A drop replaces it with what `importDropped`
- * returns.
+ * runs of one year with totals, a link for each other year, and the
+ * unmatched lists. `data` is what the page's `load` returns. A drop replaces
+ * it with what `importDropped` returns.
  */
 <Payroll (
   data: PayrollData,
@@ -27,16 +27,28 @@ interface PayrollState {
 
     <section class="stack is-md">
       <h2>Import payroll files</h2>
-      <PayrollDrop report={state.data.report} onImported={(fresh) => state.data = fresh} />
+      <PayrollDrop
+        report={state.data.report}
+        year={state.data.year?.year}
+        onImported={(fresh) => state.data = fresh}
+      />
     </section>
 
     <section class="stack is-md">
       <h2>Pay runs by year</h2>
-      <p e:if={state.data.years.length === 0} class="payroll-muted">No pay run is imported yet.</p>
+      <Empty e:if={!state.data.year} variant="outline" class="flex-none" title="No pay run is imported yet." />
 
-      <section e:for={year of state.data.years} class="stack is-sm">
-        <h3>{year.year}</h3>
-        <PayRunTable {year} />
+      <nav e:if={state.data.years.length > 1} class="cluster is-sm" aria-label="Years">
+        <a
+          e:for={year of state.data.years}
+          href={`${state.data.path}?year=${year}`}
+          aria-current={state.data.year?.year === year ? "page" : undefined}
+        >{year}</a>
+      </nav>
+
+      <section e:if={state.data.year} class="stack is-sm">
+        <h3>{state.data.year!.year}</h3>
+        <PayRunTable year={state.data.year!} />
       </section>
     </section>
 
