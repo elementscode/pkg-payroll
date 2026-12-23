@@ -1,4 +1,9 @@
-import { Empty } from "@elements/ui/empty";
+import { Button } from "@elements/ui/button";
+import { FormSection } from "@elements/ui/form-section";
+import { NativeSelect } from "@elements/ui/native-select";
+import { PageHeader } from "@elements/ui/page-header";
+import { TableFrame } from "@elements/ui/table-frame";
+import { ToolbarForm } from "@elements/ui/toolbar";
 import { PayRunTable } from "../../templates/pay-run-table";
 import { PayrollDrop } from "../../templates/payroll-drop";
 import { UnmatchedLists } from "../../templates/unmatched-lists";
@@ -8,49 +13,56 @@ interface PayrollState {
   data: PayrollData;
 }
 
+/* The years as the options of the year select. */
+function yearOptions(years: number[]): { value: string; label: string }[] {
+  return years.map((year) => {
+    return { value: String(year), label: String(year) };
+  });
+}
+
 /**
  * The payroll page: the one drop area with what the last drop did, the pay
- * runs of one year with totals, a link for each other year, and the
- * unmatched lists. `data` is what the page's `load` returns. A drop replaces
- * it with what `importDropped` returns.
+ * runs of one year with totals, a select of the years when more than one has
+ * a pay run, and the unmatched lists. `data` is what the page's `load`
+ * returns. A drop replaces it with what `importDropped` returns.
  */
 <Payroll (
   data: PayrollData,
   private state: PayrollState = { data },
 )>
   <div class="stack is-xl payroll-page">
-    <header class="stack is-xs">
-      <p class="eyebrow">Payroll</p>
-      <h1>{data.title}</h1>
-      <p class="lede">Drop the files you download from your payroll provider. Each pay run is read from the file and matched to its bank debit.</p>
-    </header>
+    <PageHeader
+      label="Payroll"
+      title={data.title}
+      description="Drop the files you download from your payroll provider. Each pay run is read from the file and matched to its bank debit."
+    />
 
-    <section class="stack is-md">
-      <h2>Import payroll files</h2>
+    <FormSection title="Import payroll files">
       <PayrollDrop
         report={state.data.report}
         year={state.data.year?.year}
         onImported={(fresh) => state.data = fresh}
       />
-    </section>
+    </FormSection>
 
-    <section class="stack is-md">
-      <h2>Pay runs by year</h2>
-      <Empty e:if={!state.data.year} variant="outline" class="flex-none" title="No pay run is imported yet." />
+    <TableFrame
+      title="Pay runs by year"
+      description={state.data.year ? String(state.data.year.year) : ""}
+      total={state.data.year ? undefined : 0}
+      emptyTitle="No pay run is imported yet."
+    >
+      <ToolbarForm e:if={state.data.years.length > 1} slot="toolbar" action={state.data.path} label="Years">
+        <NativeSelect
+          name="year"
+          value={String(state.data.year?.year ?? "")}
+          options={yearOptions(state.data.years)}
+          aria-label="Year"
+        />
+        <Button slot="actions" type="submit">Show</Button>
+      </ToolbarForm>
 
-      <nav e:if={state.data.years.length > 1} class="cluster is-sm" aria-label="Years">
-        <a
-          e:for={year of state.data.years}
-          href={`${state.data.path}?year=${year}`}
-          aria-current={state.data.year?.year === year ? "page" : undefined}
-        >{year}</a>
-      </nav>
-
-      <section e:if={state.data.year} class="stack is-sm">
-        <h3>{state.data.year!.year}</h3>
-        <PayRunTable year={state.data.year!} />
-      </section>
-    </section>
+      <PayRunTable e:if={state.data.year} year={state.data.year!} />
+    </TableFrame>
 
     <section class="stack is-md">
       <h2>Not matched</h2>

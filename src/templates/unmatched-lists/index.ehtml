@@ -1,5 +1,6 @@
 import { Empty } from "@elements/ui/empty";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
+import { TableFrame } from "@elements/ui/table-frame";
 import { Unmatched, money } from "../../models";
 
 /**
@@ -18,8 +19,7 @@ import { Unmatched, money } from "../../models";
       description="Every pay run is matched to its bank debit, and every payroll debit to its pay run."
     />
 
-    <section e:if={unmatched.amountDifferences.length > 0} class="stack is-sm">
-      <h3>Amount differences</h3>
+    <TableFrame e:if={unmatched.amountDifferences.length > 0} title="Amount differences" level={3}>
       <Table label="Pay runs whose bank debits are a different amount">
         <table>
           <thead>
@@ -42,10 +42,9 @@ import { Unmatched, money } from "../../models";
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
 
-    <section e:if={unmatched.payRunsWithoutDebit.length > 0} class="stack is-sm">
-      <h3>Pay runs with no bank debit</h3>
+    <TableFrame e:if={unmatched.payRunsWithoutDebit.length > 0} title="Pay runs with no bank debit" level={3}>
       <Table label="Pay runs with no bank debit">
         <table>
           <thead>
@@ -64,10 +63,9 @@ import { Unmatched, money } from "../../models";
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
 
-    <section e:if={unmatched.debitsWithoutPayRun.length > 0} class="stack is-sm">
-      <h3>Bank debits with no pay run</h3>
+    <TableFrame e:if={unmatched.debitsWithoutPayRun.length > 0} title="Bank debits with no pay run" level={3}>
       <Table label="Bank debits with no pay run">
         <table>
           <thead>
@@ -86,6 +84,6 @@ import { Unmatched, money } from "../../models";
           </tbody>
         </table>
       </Table>
-    </section>
+    </TableFrame>
   </div>
 </UnmatchedLists>

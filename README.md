@@ -284,9 +284,11 @@ data type has a `title` for the app's `<title>`.
 |---|---|---|---|---|
 | `pages/payroll` | `<Payroll>` | `PayrollData` | `<path>` | `authorize(PayrollAction.Read)` |
 
-The page shows the pay runs of one year, and a link for each other year that
-has a pay run: `<path>?year=2031`. With no `year` in the query it shows the
-newest year. A pay run's notes are in a row of their own under the pay run.
+The page shows the pay runs of one year. When more than one year has a pay
+run, a select of the years is over the table, and choosing a year requests
+`<path>?year=2031`. With no `year` in the query it shows the newest year.
+The page is built from the `@elements/ui` page templates: `PageHeader`,
+`FormSection` around the drop area, and `TableFrame` around each table. A pay run's notes are in a row of their own under the pay run.
 `PayrollData` is `{ title, path, report?, years: number[], year: PayRunYear | null, unmatched }`.
 
 Other exported templates: `PayrollDrop` (`templates/payroll-drop`, the drop
