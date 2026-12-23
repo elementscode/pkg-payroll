@@ -6,13 +6,22 @@ import { importDropped } from "./rpc";
 import { listFiles, listPayRuns } from "./services";
 import { MARCH_14, acme, acmeFile } from "./testing";
 
-/** An authorize hook that throws for one action and allows the others. */
-function refuse(action: PayrollAction): (asked: PayrollAction) => void {
+/** An authorize hook that throws for one action and allows the others by returning true. */
+function refuse(action: PayrollAction): (asked: PayrollAction) => boolean {
   return (asked) => {
     if (asked === action) {
       throw new Error("refused");
     }
+
+    return true;
   };
+}
+
+/** The file an `@rpc` call is given for the Acme run of 2031-03-14. */
+function droppedFile(): File {
+  const file = acmeFile("march.csv", [MARCH_14]);
+
+  return { name: file.name, data: file.bytes } as File;
 }
 
 /** The message of the error the call throws, or "" when it throws none. */
@@ -69,6 +78,45 @@ test("authorize", () => {
     );
 
     equal(listFiles().length, 0);
+    equal(listPayRuns().length, 0);
+  });
+
+  test("a hook that returns nothing is refused, and no file is stored", async () => {
+    // The hook is typed to return a boolean. One written in JavaScript, or cast, can return nothing.
+    configure({}, { providers: [acme], authorize: (() => {}) as unknown as () => boolean });
+
+    equal((await errorOf(() => load({} as Request, {} as Response))).includes("authorize"), true);
+    equal((await errorOf(() => importDropped([droppedFile()]))).includes("authorize"), true);
+    equal(listPayRuns().length, 0);
+  });
+
+  test("an async hook that returns true allows the payroll page and importDropped", async () => {
+    configure({}, {
+      providers: [acme],
+      authorize: async () => {
+        await Promise.resolve();
+
+        return true;
+      },
+    });
+
+    equal(await errorOf(() => load({} as Request, {} as Response)), "");
+    equal(await errorOf(() => importDropped([droppedFile()])), "");
+    equal(listPayRuns().length, 1);
+  });
+
+  test("an async hook that returns false is refused, and no file is stored", async () => {
+    configure({}, {
+      providers: [acme],
+      authorize: async () => {
+        await Promise.resolve();
+
+        return false;
+      },
+    });
+
+    equal((await errorOf(() => load({} as Request, {} as Response))).includes("authorize"), true);
+    equal((await errorOf(() => importDropped([droppedFile()]))).includes("authorize"), true);
     equal(listPayRuns().length, 0);
   });
 });

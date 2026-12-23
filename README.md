@@ -73,7 +73,7 @@ interface PayrollHooks {
   onPayRun?: (payRun: PayRun) => void | Promise<void>;
   onPayRunChanged?: (payRun: PayRun, previous: PayRun) => void | Promise<void>;
   onMatched?: (payRun: PayRun, debit: Debit) => void | Promise<void>;
-  authorize?: (action: PayrollAction) => unknown;
+  authorize?: (action: PayrollAction) => boolean | Promise<boolean>;
 }
 ```
 
@@ -102,9 +102,19 @@ value with functions and the options are plain values from `config.jsoc`.
   correct what it recorded.
 - `onMatched` is called when a pay run is matched, once for each bank debit of
   the match, inside the `db.tx()` that records the match.
-- `authorize` is given a `PayrollAction` and throws to refuse the current
-  session. The page function and the `@rpc` function call `authorize` first.
-  With no `authorize` passed, they throw a `ForbiddenError`.
+- `authorize` is given a `PayrollAction` and must return `true` to allow the
+  current session to take it. A hook that returns nothing, `false` or any
+  other value refuses, and so does a hook that throws. The page function and
+  the `@rpc` function call `authorize` first. With no `authorize` passed,
+  they throw a `ForbiddenError`.
+
+  ```ts
+  authorize: (action) => {
+    requireFinance();   // throws when the user has no finance role
+
+    return true;
+  },
+  ```
 
 ## Actions
 
@@ -299,6 +309,8 @@ payroll.configure(config.payroll, {
         requireAdmin();
         break;
     }
+
+    return true;
   },
   onPayRun: (payRun) => {
     // post the journal entry for the pay run to the ledger

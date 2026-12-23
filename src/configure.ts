@@ -61,11 +61,12 @@ export interface PayrollHooks {
 
   /**
    * Decides whether the current session may take an action in payroll. It
-   * is given the action and throws to refuse. Every page function and every
-   * `@rpc` function of payroll calls it first. With no `authorize` passed,
-   * they refuse.
+   * is given the action and returns `true` to allow it. Any other return
+   * value refuses, and so does a throw. Every page function and every `@rpc`
+   * function of payroll calls it first. With no `authorize` passed, they
+   * refuse.
    */
-  authorize?: (action: PayrollAction) => unknown;
+  authorize?: (action: PayrollAction) => boolean | Promise<boolean>;
 }
 
 const DEFAULTS: Required<PayrollOptions> = {
@@ -115,17 +116,17 @@ export async function settleAsync<T>(value: T | Promise<T>): Promise<T> {
 }
 
 /**
- * Throws unless the app's `authorize` hook allows the current session to
- * take the action. The hook's answer is waited for, so a hook that reads
- * the user's roles from the database refuses before anything is loaded or
- * written.
+ * Throws unless the app's `authorize` hook returns `true` for the action.
+ * No hook, a hook that returns nothing, `false` or any other value, and a
+ * hook that throws all refuse. The hook's answer is waited for, so a hook
+ * that reads the user's roles from the database refuses before anything is
+ * loaded or written. An error the hook throws, such as an `AuthError` that
+ * sends a signed-out person to sign in, passes through unchanged.
  *
  * @server
  */
 export function authorize(action: PayrollAction): void {
-  if (!hooks.authorize) {
+  if (settle(hooks.authorize?.(action)) !== true) {
     throw new ForbiddenError("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");
   }
-
-  settle(hooks.authorize(action));
 }
