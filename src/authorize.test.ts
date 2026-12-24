@@ -3,8 +3,20 @@ import { configure } from "./configure";
 import { PayrollAction } from "./models";
 import load from "./pages/payroll";
 import { importDropped } from "./rpc";
-import { listPayRuns } from "./services";
-import { MARCH_14, acme, acmeFile } from "./testing";
+import { PayRun } from "./models";
+import { listPayRuns as everyPayRun } from "./services";
+import { acme, acmeFile } from "./testing";
+
+/*
+ * A pay run dated in 2037, which no other test file uses. Test files run at
+ * the same time, each in its own open database transaction, and two files
+ * that store the same pay run wait for each other.
+ */
+const MARCH_14 = "2037-03-14,800000,150000,50000,500000";
+
+function listPayRuns(): PayRun[] {
+  return everyPayRun().filter((payRun) => payRun.paidOn.startsWith("2037"));
+}
 
 /** An authorize hook that throws for one action and allows the others by returning true. */
 function refuse(action: PayrollAction): (asked: PayrollAction) => boolean {
@@ -17,7 +29,7 @@ function refuse(action: PayrollAction): (asked: PayrollAction) => boolean {
   };
 }
 
-/** The file an `@rpc` call is given for the Acme run of 2031-03-14. */
+/** The file an `@rpc` call is given for the Acme run of 2037-03-14. */
 function droppedFile(): File {
   const file = acmeFile("march.csv", [MARCH_14]);
 

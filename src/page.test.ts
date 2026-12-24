@@ -5,30 +5,45 @@ import { payrollData } from "./pages/payroll";
 import { Payroll } from "./pages/payroll/template";
 import { importFiles, recordPayRun, reportDebit } from "./services";
 import { PayRunTable } from "./templates/pay-run-table";
-import { APRIL_15, MARCH_14, MARCH_31, acme, acmeFile, bankId } from "./testing";
+import { acme, acmeFile } from "./testing";
 
-/* The run of 2031-03-14 with 5000 cents more tax, so the file changes the stored run. */
-const MARCH_14_CORRECTED = "2031-03-14,800000,155000,50000,500000";
+/*
+ * Pay runs dated in 2035 and 2036 and bank ids from 51, which no other test
+ * file uses. Test files run at the same time, each in its own open database
+ * transaction, and two files that store the same pay run and the same debit
+ * in opposite orders each wait for the other.
+ */
+const MARCH_14 = "2035-03-14,800000,150000,50000,500000";
+const MARCH_31 = "2035-03-31,800000,155000,50000,505000";
+const APRIL_15 = "2035-04-15,800000,150000,50000,500000";
+
+/* A uuid for the nth bank transaction of this file. */
+function bankId(n: number): string {
+  return `00000000-0000-4000-8000-${String(50 + n).padStart(12, "0")}`;
+}
+
+/* The run of 2035-03-14 with 5000 cents more tax, so the file changes the stored run. */
+const MARCH_14_CORRECTED = "2035-03-14,800000,155000,50000,500000";
 
 test("payroll page", () => {
   test("payrollData has the years, the pay runs of the shown year with their sums, and what is not matched", async () => {
     configure({}, { providers: [acme] });
 
-    await reportDebit({ externalId: bankId(1), postedOn: "2031-03-14", amountCents: 700000, description: "ACME PAYROLL" });
-    await reportDebit({ externalId: bankId(9), postedOn: "2031-01-02", amountCents: 1234, description: "ACME FEE" });
+    await reportDebit({ externalId: bankId(1), postedOn: "2035-03-14", amountCents: 700000, description: "ACME PAYROLL" });
+    await reportDebit({ externalId: bankId(9), postedOn: "2035-01-02", amountCents: 1234, description: "ACME FEE" });
 
     const report = await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
-    const data = payrollData(report, 2031);
+    const data = payrollData(report, 2035);
 
     equal(data.title, "Pay runs");
     equal(data.report, report);
-    equal(data.years.includes(2031), true);
-    equal(data.year!.year, 2031);
-    equal(data.year!.payRuns.map((payRun) => payRun.paidOn), ["2031-03-31", "2031-03-14"]);
+    equal(data.years.includes(2035), true);
+    equal(data.year!.year, 2035);
+    equal(data.year!.payRuns.map((payRun) => payRun.paidOn), ["2035-03-31", "2035-03-14"]);
     equal(data.year!.payRuns.map((payRun) => payRun.totalCents), [710000, 700000]);
     equal(data.year!.grossCents, 1600000);
     equal(data.year!.totalCents, 1410000);
-    equal(data.unmatched.payRunsWithoutDebit.some((payRun) => payRun.paidOn === "2031-03-31"), true);
+    equal(data.unmatched.payRunsWithoutDebit.some((payRun) => payRun.paidOn === "2035-03-31"), true);
     equal(data.unmatched.debitsWithoutPayRun.map((debit) => debit.description), ["ACME FEE"]);
   });
 
@@ -37,7 +52,7 @@ test("payroll page", () => {
 
     await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
 
-    const year = payrollData(undefined, 2031).year!;
+    const year = payrollData(undefined, 2035).year!;
     const first = year.payRuns[0].id;
     const plain = new PayRunTable({ year, link: () => null }).toHtml();
 
@@ -56,11 +71,11 @@ test("payroll page", () => {
 
     await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
 
-    const data = payrollData(undefined, 2031);
+    const data = payrollData(undefined, 2035);
     const plain = new Payroll({ data, links: { payRun: null } }).toHtml();
     const linked = new Payroll({ data, links: { payRun: (id: string) => `/t-entry/${id}` } }).toHtml();
 
-    equal(plain.includes("2031-03-14"), true);
+    equal(plain.includes("2035-03-14"), true);
     equal(plain.includes("href="), false);
     equal(linked.includes(`href='/t-entry/${data.year!.payRuns[0].id}'`), true);
   });
@@ -68,10 +83,10 @@ test("payroll page", () => {
   test("every link the page renders comes from its links, and the year select posts to the same page", async () => {
     configure({}, { providers: [acme] });
 
-    await importFiles([acmeFile("years.csv", [MARCH_14, "2032-03-15,800000,150000,50000,500000"])]);
+    await importFiles([acmeFile("years.csv", [MARCH_14, "2036-03-15,800000,150000,50000,500000"])]);
 
     const html = new Payroll({
-      data: payrollData(undefined, 2031),
+      data: payrollData(undefined, 2035),
       links: { payRun: (id: string) => `/t-entry/${id}` },
     }).toHtml();
 
@@ -104,7 +119,7 @@ test("payroll page", () => {
     input.details.notes = ["The first note.", "The second note."];
     await recordPayRun(input);
 
-    const listed = payrollData(undefined, 2031).year!.payRuns.find((payRun) => payRun.paidOn === "2031-04-15")!;
+    const listed = payrollData(undefined, 2035).year!.payRuns.find((payRun) => payRun.paidOn === "2035-04-15")!;
 
     equal(listed.notes, ["The first note.", "The second note."]);
   });
@@ -131,14 +146,14 @@ test("payroll page", () => {
   test("debitWords says whether a pay run's bank debits have arrived", async () => {
     configure({}, { providers: [acme] });
 
-    await reportDebit({ externalId: bankId(1), postedOn: "2031-03-14", amountCents: 700000 });
-    await reportDebit({ externalId: bankId(2), postedOn: "2031-04-14", amountCents: 500000 });
-    await reportDebit({ externalId: bankId(3), postedOn: "2031-04-16", amountCents: 200000 });
+    await reportDebit({ externalId: bankId(1), postedOn: "2035-03-14", amountCents: 700000 });
+    await reportDebit({ externalId: bankId(2), postedOn: "2035-04-14", amountCents: 500000 });
+    await reportDebit({ externalId: bankId(3), postedOn: "2035-04-16", amountCents: 200000 });
 
-    const report = await importFiles([acmeFile("spring.csv", [MARCH_14, MARCH_31, APRIL_15, "2031-05-15,0,0,0,0"])]);
+    const report = await importFiles([acmeFile("spring.csv", [MARCH_14, MARCH_31, APRIL_15, "2035-05-15,0,0,0,0"])]);
     const [march14, march31, april15, may15] = report.files[0].added;
 
-    equal(debitWords(march14), "matched to the bank debit of 2031-03-14");
+    equal(debitWords(march14), "matched to the bank debit of 2035-03-14");
     equal(debitWords(march31), "waiting for its bank debit");
     equal(debitWords(april15), "matched to 2 bank debits");
     equal(debitWords(may15), "nothing to pay from the bank");
