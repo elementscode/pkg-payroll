@@ -2,10 +2,12 @@
 
 Pay runs imported from the files a person downloads from a payroll provider
 and drops on one drop area. The package stores each file's pay runs and
-matches each pay run to the bank debits that paid it. It pays no employee,
-computes no tax and calls no provider's API. It reads no file without a
-provider package: `@elements/payroll-adp` for ADP, `@elements/payroll-gusto`
-for Gusto.
+matches each pay run to the bank debits that paid it. The payroll provider
+pays the employees and computes the taxes, and this package records what the
+provider's file says. A provider package reads each file:
+`@elements/payroll-adp` for ADP, `@elements/payroll-gusto` for Gusto.
+
+Its page: https://elements.dev/packages/@elements/payroll
 
 ## Integration
 
