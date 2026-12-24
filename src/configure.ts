@@ -1,4 +1,4 @@
-import { ForbiddenError } from "@elements/app";
+import { ForbiddenError, session } from "@elements/app";
 import { Debit, PayRun, PayrollAction, PayrollProvider } from "./models";
 
 /**
@@ -111,12 +111,26 @@ export function authorize(action: PayrollAction): void {
   throw new Error("@elements/payroll: authorize() is called through authorizeAsync().");
 }
 
+/*
+ * The actions a person who is not signed in may ask the app's hook for. The
+ * package has none: the payroll page and its `@rpc` function read and write
+ * the business's pay runs, so each one needs a signed-in user.
+ */
+const PUBLIC_ACTIONS: PayrollAction[] = [];
+
 /**
  * Waits for the app's `authorize` hook and throws unless it returned true.
+ * With nobody signed in, an action that is not in PUBLIC_ACTIONS is refused
+ * here, before the app's hook is called, so a hook that answers `true` for
+ * every caller still allows nothing to a visitor.
  *
  * @server
  */
 export async function authorizeAsync(action: PayrollAction): Promise<void> {
+  if (!session.isLoggedIn() && !PUBLIC_ACTIONS.includes(action)) {
+    throw new ForbiddenError();
+  }
+
   // The one message kept says what an app with no hook has to do.
   if (!hooks.authorize) {
     throw new ForbiddenError("@elements/payroll: pass an authorize function to payroll.configure() to allow access.");

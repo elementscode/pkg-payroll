@@ -1,4 +1,4 @@
-import { test, equal } from "@elements/app";
+import { test, equal, session } from "@elements/app";
 import { configure } from "./configure";
 import { debitWords, fileWords } from "./models";
 import { payrollData } from "./pages/payroll";
@@ -6,6 +6,9 @@ import { Payroll } from "./pages/payroll/template";
 import { importFiles, recordPayRun, reportDebit } from "./services";
 import { PayRunTable } from "./templates/pay-run-table";
 import { acme, acmeFile } from "./testing";
+
+/* The id of the user each test signs in as: the package refuses every page and rpc function for nobody. */
+const SIGNED_IN = "00000000-0000-4000-8000-0000000000aa";
 
 /*
  * Pay runs dated in 2035 and 2036 and bank ids from 51, which no other test
@@ -27,6 +30,8 @@ const MARCH_14_CORRECTED = "2035-03-14,800000,155000,50000,500000";
 
 test("payroll page", () => {
   test("payrollData has the years, the pay runs of the shown year with their sums, and what is not matched", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     await reportDebit({ externalId: bankId(1), postedOn: "2035-03-14", amountCents: 700000, description: "ACME PAYROLL" });
@@ -48,6 +53,8 @@ test("payroll page", () => {
   });
 
   test("the pay date of a pay run is a link only when the app's link for that pay run is not null", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
@@ -67,6 +74,8 @@ test("payroll page", () => {
   });
 
   test("an app with no record of a pay run passes payRun: null, and every pay date is plain text", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     await importFiles([acmeFile("march.csv", [MARCH_14, MARCH_31])]);
@@ -81,6 +90,8 @@ test("payroll page", () => {
   });
 
   test("every link the page renders comes from its links, and the year select posts to the same page", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     await importFiles([acmeFile("years.csv", [MARCH_14, "2036-03-15,800000,150000,50000,500000"])]);
@@ -101,6 +112,8 @@ test("payroll page", () => {
   });
 
   test("payrollData shows the newest year when the year asked for has no pay run", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     await importFiles([acmeFile("march.csv", [MARCH_14])]);
@@ -112,6 +125,8 @@ test("payroll page", () => {
   });
 
   test("a pay run's notes are in the year's list, in their order", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, {});
 
     const input = acme.read({ name: "one.csv", bytes: new Uint8Array(), text: `ACME PAYROLL\n${APRIL_15}` }).payRuns[0];
@@ -125,6 +140,8 @@ test("payroll page", () => {
   });
 
   test("fileWords says what importing a file did", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme], onPayRunChanged: () => {} });
 
     const first = await importFiles([
@@ -144,6 +161,8 @@ test("payroll page", () => {
   });
 
   test("debitWords says whether a pay run's bank debits have arrived", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     await reportDebit({ externalId: bankId(1), postedOn: "2035-03-14", amountCents: 700000 });

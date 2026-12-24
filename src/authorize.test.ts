@@ -1,4 +1,4 @@
-import { File, ForbiddenError, Request, Response, test, equal } from "@elements/app";
+import { File, ForbiddenError, Request, Response, test, equal, session } from "@elements/app";
 import { configure } from "./configure";
 import { PayrollAction } from "./models";
 import load from "./pages/payroll";
@@ -6,6 +6,9 @@ import { importDropped } from "./rpc";
 import { PayRun } from "./models";
 import { listPayRuns as everyPayRun } from "./services";
 import { acme, acmeFile } from "./testing";
+
+/* The id of the user each test signs in as: the package refuses every page and rpc function for nobody. */
+const SIGNED_IN = "00000000-0000-4000-8000-0000000000aa";
 
 /*
  * A pay run dated in 2037, which no other test file uses. Test files run at
@@ -60,6 +63,8 @@ async function forbidden(call: () => unknown): Promise<boolean> {
 
 test("authorize", () => {
   test("the payroll page and the rpc function refuse when the app passed no authorize", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme] });
 
     equal(await forbidden(() => load({} as Request, {} as Response)), true);
@@ -67,6 +72,8 @@ test("authorize", () => {
   });
 
   test("a hook that refuses PayrollAction.Read refuses the payroll page and allows importDropped", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme], authorize: refuse(PayrollAction.Read) });
 
     equal(await errorOf(() => load({} as Request, {} as Response)), "refused");
@@ -74,6 +81,8 @@ test("authorize", () => {
   });
 
   test("a hook that refuses PayrollAction.Import refuses importDropped and allows the payroll page", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, { providers: [acme], authorize: refuse(PayrollAction.Import) });
 
     equal(await errorOf(() => importDropped([])), "refused");
@@ -81,6 +90,8 @@ test("authorize", () => {
   });
 
   test("an async hook that refuses after a wait refuses the payroll page and importDropped, and no file is stored", async () => {
+    session.login(SIGNED_IN);
+
     // A hook that reads the user's roles from the database answers late.
     configure({}, {
       providers: [acme],
@@ -104,6 +115,8 @@ test("authorize", () => {
   });
 
   test("a hook that returns nothing is refused, and no file is stored", async () => {
+    session.login(SIGNED_IN);
+
     // The hook is typed to return a boolean. One written in JavaScript, or cast, can return nothing.
     configure({}, { providers: [acme], authorize: (() => {}) as unknown as () => boolean });
 
@@ -113,6 +126,8 @@ test("authorize", () => {
   });
 
   test("an async hook that returns true allows the payroll page and importDropped", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, {
       providers: [acme],
       authorize: async () => {
@@ -128,6 +143,8 @@ test("authorize", () => {
   });
 
   test("an async hook that returns false is refused, and no file is stored", async () => {
+    session.login(SIGNED_IN);
+
     configure({}, {
       providers: [acme],
       authorize: async () => {
