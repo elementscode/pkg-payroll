@@ -470,7 +470,8 @@ function decodeEntities(text: string): string {
       return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
     }
 
-    return ENTITIES[name] ?? whole;
+    /* Only a name the table itself holds: a name is text from the file. */
+    return Object.hasOwn(ENTITIES, name) ? ENTITIES[name] : whole;
   });
 }
 

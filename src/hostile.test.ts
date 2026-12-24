@@ -1,7 +1,7 @@
 import { test, equal } from "@elements/app";
 import { configure } from "./configure";
 import { Debit } from "./models";
-import { MAX_MATCH_STEPS, debitsPaying, importFiles } from "./services";
+import { MAX_MATCH_STEPS, debitsPaying, findPayRun, importFiles, recordPayRun } from "./services";
 import { acme } from "./testing";
 import { MAX_CELLS, MAX_FILE_BYTES, MAX_UNZIPPED_BYTES, readSheet, readWorkbook, tokens } from "./xlsx";
 import { zip } from "./xlsx-writer";
@@ -258,6 +258,43 @@ test("hostile input", () => {
     const absolute = workbookOf([{ name: "Runs", target: "/etc/hosts" }], [], more);
 
     equal(refusal(() => readWorkbook(absolute)), "The file is not an .xlsx file: it has no etc/hosts.");
+  });
+
+  test("a line named __proto__ or constructor is stored and read back as a line like any other", async () => {
+    configure({}, { providers: [acme] });
+
+    const recorded = await recordPayRun({
+      vendor: "acme",
+      vendorId: "line-names-2042",
+      paidOn: "2042-03-14",
+      grossCents: 300,
+      employeeTaxesCents: 0,
+      employerTaxesCents: 0,
+      benefitsEmployerCents: 0,
+      deductionsCents: 0,
+      netPayCents: 300,
+      totalCents: 300,
+      details: {
+        employees: 1,
+        earnings: Object.fromEntries([["__proto__", 100], ["constructor", 200]]),
+        employeeTaxes: {},
+        employerTaxes: {},
+        deductions: {},
+        employerBenefits: {},
+        withdrawals: [],
+        notes: [],
+      },
+    });
+
+    const earnings = findPayRun(recorded.payRun.id).details.earnings;
+
+    equal(Object.entries(earnings).toSorted(([a], [b]) => a.localeCompare(b)), [["__proto__", 100], ["constructor", 200]]);
+
+    /* An entity whose name is a member of every object is not a known entity, and stays as written. */
+    equal(
+      readSheet('<row r="1"><c r="A1" t="str"><v>&valueof;&constructor;&amp;</v></c></row>', { sharedStrings: [], dateStyles: [], date1904: false }),
+      [[{ type: "string", value: "&valueof;&constructor;&" }]],
+    );
   });
 
   test("40 debits that no set of adds up to the total are answered within the step count", () => {
