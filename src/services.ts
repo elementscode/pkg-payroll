@@ -340,6 +340,21 @@ function unmatchedDebitsNear(day: string): Debit[] {
 }
 
 /*
+ * Makes the transactions that store pay runs and debits run one after
+ * another: the lock is held until the transaction ends. A match reads the
+ * waiting pay runs and the unmatched debits and then writes both, so two
+ * transactions matching at once go wrong three ways. A pay run and its debit
+ * stored at once do not see each other, and both wait for good. Two pay runs
+ * with one total both take the one debit. One holds a pay run and needs a
+ * debit while the other holds the debit and needs the pay run, and Postgres
+ * stops one with "deadlock detected". Every transaction that writes a pay
+ * run or a debit calls this first, before it holds any row.
+ */
+function lockMatching(): void {
+  db.query`select pg_advisory_xact_lock(hashtextextended('payroll.matching', 0))`;
+}
+
+/*
  * Matches a waiting pay run to the unmatched debits that pay its total, when
  * they have all arrived. It records the match and reports it to the app's
  * onMatched hook, once for each debit. It returns the pay run as stored.
@@ -412,6 +427,8 @@ export async function reportDebit(debit: NewDebit): Promise<Debit> {
   }
 
   return await db.tx(async () => {
+    lockMatching();
+
     const inserted = db.query<Debit>`
       insert into payroll.debits (
         externalId,
@@ -937,6 +954,8 @@ export async function recordPayRun(
   }
 
   return await db.tx(async () => {
+    lockMatching();
+
     return await storePayRun(input, null, new Set<string>());
   });
 }
@@ -1035,6 +1054,8 @@ function storeKeyOf(input: PayRunInput): string {
  */
 async function storeFile(file: DroppedFile, vendor: string, read: PayrollReport): Promise<StoredFile> {
   return await db.tx(async () => {
+    lockMatching();
+
     const stored: StoredFile = { added: [], changed: [], skipped: [] };
     const fileId = fileIdOf(file, vendor, read.report);
     const written = new Set<string>();
