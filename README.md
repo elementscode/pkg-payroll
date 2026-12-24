@@ -127,11 +127,10 @@ The app passes the function to bank-feeds:
 
 With `@elements/accounting-ledger` installed, the app posts a journal entry
 for each pay run in `onPayRun` and replaces the entry in `onPayRunChanged`.
-`apps/saas/app/shared/books/pay-runs.ts` has both functions.
+`app/shared/books/pay-runs.ts` of the saas scaffold has both functions.
 
-The saas scaffold shows this package in a full app:
-`apps/saas/setup/packages.ts` and
-`apps/saas/app/pages/payroll/template.ehtml`.
+`elements scaffold show saas` describes the saas scaffold, which uses this
+package in `setup/packages.ts` and `app/pages/payroll/template.ehtml`.
 
 ## Exports
 
