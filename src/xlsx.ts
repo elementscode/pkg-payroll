@@ -1,6 +1,32 @@
 import { inflateRawSync } from "#zlib";
 
 /**
+ * The most bytes one imported file has: 5 MB. `importFiles` and
+ * `readWorkbook` refuse a longer file before they read it.
+ */
+export const MAX_FILE_BYTES = 5_000_000;
+
+/**
+ * The most bytes the parts of one .xlsx file unzip to, added up over every
+ * part the reader unzips: 50 MB. A part is never unzipped past what is left
+ * of this number.
+ */
+export const MAX_UNZIPPED_BYTES = 50_000_000;
+
+/**
+ * The most rows and cells the sheets of one .xlsx file hold, added up over
+ * every sheet: 5,000,000, the same number as MAX_FILE_BYTES. A row or a
+ * cell the file leaves out before one it names counts, because the reader
+ * stores an empty one for it.
+ */
+export const MAX_CELLS = MAX_FILE_BYTES;
+
+/* The two refusals of a file that is past a maximum. Each states the maximum. */
+export const TOO_LARGE = "The file is larger than 5 MB.";
+const TOO_MUCH_UNZIPPED = "The file is not read: its sheets unzip to more than 50 MB.";
+const TOO_MANY_CELLS = "The file is not read: its sheets have more than 5,000,000 rows and cells.";
+
+/**
  * One cell of a sheet. A string cell holds its text. A number cell holds its
  * number. A date cell holds a calendar day, "2026-12-15": a number cell whose
  * style is a date format, read as an Excel serial date. An empty cell is null.
@@ -280,10 +306,17 @@ function readDirectory(view: DataView, bytes: Uint8Array): Map<string, ZipEntry>
   return entries;
 }
 
-/* The files of a zip archive, each unzipped to text when it is asked for. */
+/*
+ * The files of a zip archive, each unzipped to text when it is asked for.
+ * The archive is read in memory only: a file is found by the exact name the
+ * reader asks for, in a map, so a name in the archive is never a path on
+ * disk and nothing is written. Every unzipped byte is taken from
+ * MAX_UNZIPPED_BYTES, also when one file is asked for many times.
+ */
 class Zip {
   private view: DataView;
   private entries: Map<string, ZipEntry>;
+  private unzippedLeft = MAX_UNZIPPED_BYTES;
 
   constructor(private bytes: Uint8Array) {
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -312,14 +345,43 @@ class Zip {
     const data = this.bytes.subarray(start, start + entry.compressedSize);
 
     if (entry.method === 0) {
-      return new TextDecoder().decode(data);
+      return new TextDecoder().decode(this.counted(data));
     }
 
     if (entry.method !== 8) {
       throw new Error(`The file is not an .xlsx file: ${name} uses a compression this reader does not know.`);
     }
 
-    return new TextDecoder().decode(inflateRawSync(data));
+    if (this.unzippedLeft <= 0) {
+      throw new Error(TOO_MUCH_UNZIPPED);
+    }
+
+    let inflated: Uint8Array;
+
+    /* zlib stops and throws when the output would pass maxOutputLength, so no more than that is ever held. */
+    try {
+      inflated = inflateRawSync(data, { maxOutputLength: this.unzippedLeft });
+    }
+    catch (error) {
+      if ((error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") {
+        throw new Error(TOO_MUCH_UNZIPPED);
+      }
+
+      throw new Error("The file is not an .xlsx file: its zip archive is damaged.");
+    }
+
+    return new TextDecoder().decode(this.counted(inflated));
+  }
+
+  /* Takes a part's unzipped bytes from what is left of MAX_UNZIPPED_BYTES, and throws when they pass it. */
+  private counted(part: Uint8Array): Uint8Array {
+    if (part.length > this.unzippedLeft) {
+      throw new Error(TOO_MUCH_UNZIPPED);
+    }
+
+    this.unzippedLeft -= part.length;
+
+    return part;
   }
 }
 
@@ -346,31 +408,52 @@ function decodeEntities(text: string): string {
     return text;
   }
 
-  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (whole, name: string) => {
-    if (name.startsWith("#x")) {
-      return String.fromCodePoint(parseInt(name.slice(2), 16));
-    }
-
+  /* A name is at most eight characters, so the expression reads no more than ten characters at one "&". */
+  return text.replace(/&(#x[0-9a-fA-F]{1,8}|#[0-9]{1,8}|[a-z]{1,8});/g, (whole, name: string) => {
     if (name.startsWith("#")) {
-      return String.fromCodePoint(parseInt(name.slice(1), 10));
+      const code = name.startsWith("#x") ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+
+      /* A number past the last code point is left as it is written. */
+      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
     }
 
     return ENTITIES[name] ?? whole;
   });
 }
 
-/* Walks an XML document tag by tag. Declarations and comments are skipped. */
-function* tokens(xml: string): Generator<XmlToken> {
-  const pattern = /<([^>]*)>|([^<]+)/g;
-  let match = pattern.exec(xml);
+/*
+ * Walks an XML document tag by tag. Declarations and comments are skipped.
+ * Each "<" and the ">" that ends its tag are found with indexOf, from the
+ * end of the tag before, so every character of the document is read once.
+ * A "<" with no ">" after it ends the walk.
+ */
+export function* tokens(xml: string): Generator<XmlToken> {
+  let at = 0;
 
-  while (match) {
-    const tag = match[1];
+  while (at < xml.length) {
+    const open = xml.indexOf("<", at);
 
-    if (tag === undefined) {
-      yield { kind: "text", name: decodeEntities(match[2]), attributes: "", selfClosing: false };
+    if (open !== at) {
+      const text = open < 0 ? xml.slice(at) : xml.slice(at, open);
+
+      yield { kind: "text", name: decodeEntities(text), attributes: "", selfClosing: false };
     }
-    else if (tag.startsWith("/")) {
+
+    if (open < 0) {
+      return;
+    }
+
+    const close = xml.indexOf(">", open + 1);
+
+    if (close < 0) {
+      return;
+    }
+
+    const tag = xml.slice(open + 1, close);
+
+    at = close + 1;
+
+    if (tag.startsWith("/")) {
       yield { kind: "close", name: localName(tag.slice(1)), attributes: "", selfClosing: false };
     }
     else if (!tag.startsWith("?") && !tag.startsWith("!")) {
@@ -386,8 +469,6 @@ function* tokens(xml: string): Generator<XmlToken> {
         selfClosing,
       };
     }
-
-    match = pattern.exec(xml);
   }
 }
 
@@ -399,13 +480,81 @@ function localName(name: string): string {
 
 /* The value of one attribute of a tag, or undefined. The name may carry a prefix, as in r:id. */
 function attribute(attributes: string, name: string): string | undefined {
-  const match = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(attributes);
+  let from = 0;
 
-  if (!match) {
-    return undefined;
+  /* Each turn starts after the name it found, so the text of the tag is read once for each quote character. */
+  while (true) {
+    const found = attributes.indexOf(name, from);
+
+    if (found < 0) {
+      return undefined;
+    }
+
+    from = found + name.length;
+
+    /* The name starts the text or follows a space: "id" is not found inside "r:id". */
+    if (found > 0 && !isXmlSpace(attributes[found - 1])) {
+      continue;
+    }
+
+    let at = from;
+
+    while (isXmlSpace(attributes[at])) {
+      at++;
+    }
+
+    if (attributes[at] !== "=") {
+      continue;
+    }
+
+    at++;
+
+    while (isXmlSpace(attributes[at])) {
+      at++;
+    }
+
+    const quote = attributes[at];
+
+    if (quote !== '"' && quote !== "'") {
+      continue;
+    }
+
+    const end = attributes.indexOf(quote, at + 1);
+
+    if (end >= 0) {
+      return decodeEntities(attributes.slice(at + 1, end));
+    }
+  }
+}
+
+/* The four characters XML counts as white space. */
+function isXmlSpace(char: string | undefined): boolean {
+  return char === " " || char === "\t" || char === "\n" || char === "\r";
+}
+
+/*
+ * The text without each part that starts with `open` and ends with the next
+ * `close`. A part is found with indexOf from the end of the part before, and
+ * the walk ends at the first `open` that has no `close` after it, so the
+ * text is read once.
+ */
+function withoutParts(text: string, open: string, close: string): string {
+  let kept = "";
+  let at = 0;
+
+  while (at < text.length) {
+    const start = text.indexOf(open, at);
+    const end = start < 0 ? -1 : text.indexOf(close, start + 1);
+
+    if (end < 0) {
+      break;
+    }
+
+    kept += text.slice(at, start);
+    at = end + 1;
   }
 
-  return decodeEntities(match[1] ?? match[2]);
+  return kept + text.slice(at);
 }
 
 /* xl/sharedStrings.xml: the strings that cells refer to by their position. */
@@ -462,10 +611,7 @@ function isBuiltInDateFormat(id: number): boolean {
  * the pattern, so they are taken out before looking for a date letter.
  */
 function isDateFormatCode(code: string): boolean {
-  const pattern = code
-    .replace(/"[^"]*"/g, "")
-    .replace(/\[[^\]]*\]/g, "")
-    .replace(/[_*\\]./g, "");
+  const pattern = withoutParts(withoutParts(code, '"', '"'), "[", "]").replace(/[_*\\]./g, "");
 
   return /[dmyhs]/i.test(pattern);
 }
@@ -547,6 +693,13 @@ export interface SheetContext {
   sharedStrings: string[];
   dateStyles: boolean[];
   date1904: boolean;
+
+  /*
+   * How many more rows and cells the workbook's sheets may store, out of
+   * MAX_CELLS. `readSheet` takes each row and cell it stores from it, and a
+   * context without it starts at MAX_CELLS.
+   */
+  cellsLeft?: number;
 }
 
 /* The typed cell for a cell's type attribute, style and text. */
@@ -588,12 +741,20 @@ function toCell(type: string, style: number, text: string, context: SheetContext
  * One worksheet's XML as rows of typed cells. It throws when a row's number
  * or a cell's column is past the end of a sheet, before any empty row or
  * cell is pushed for it. It is exported for this package's tests.
+ *
+ * Every row and cell it stores is counted, the empty ones it stores for
+ * rows and cells the file leaves out too, and the count is checked before
+ * they are stored. A sheet stores at most one row or cell for each character
+ * of its XML, so a few characters that name the last row or the last column
+ * of a sheet are refused. The sheets of one workbook together store at most
+ * MAX_CELLS.
  */
 export function readSheet(xml: string, context: SheetContext): Cell[][] {
   const rows: Cell[][] = [];
   let row: Cell[] = [];
   let rowNumber = 0;
   let column = -1;
+  let cellName: string | undefined;
   let type = "";
   let style = 0;
   let text = "";
@@ -602,25 +763,50 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
   /* v holds a cell's value and t the text of an inline string. */
   let inValue = false;
 
+  /* How many more rows and cells this sheet may store: one for each character of its XML. */
+  let sheetLeft = xml.length;
+
+  /* Counts rows or cells about to be stored. `refusal` is thrown when the sheet has too few characters for them. */
+  function take(count: number, refusal: string): void {
+    const totalLeft = context.cellsLeft ?? MAX_CELLS;
+
+    if (count > totalLeft) {
+      throw new Error(TOO_MANY_CELLS);
+    }
+
+    if (count > sheetLeft) {
+      throw new Error(refusal);
+    }
+
+    sheetLeft -= count;
+    context.cellsLeft = totalLeft - count;
+  }
+
   for (const token of tokens(xml)) {
     if (token.kind === "open") {
       if (token.name === "row") {
         const r = Number(attribute(token.attributes, "r") ?? rowNumber + 1);
+        const refusal = `The file is not an .xlsx file: a sheet has a row numbered ${attribute(token.attributes, "r")}.`;
 
         /* Each row before this one is pushed as an empty row, so the number is checked first. */
         if (!Number.isInteger(r) || r <= rowNumber || r > MAX_ROWS) {
-          throw new Error(`The file is not an .xlsx file: a sheet has a row numbered ${attribute(token.attributes, "r")}.`);
+          throw new Error(refusal);
         }
 
         rowNumber = r;
         row = [];
         column = -1;
 
+        if (rows.length < rowNumber - 1) {
+          take(rowNumber - 1 - rows.length, refusal);
+        }
+
         while (rows.length < rowNumber - 1) {
           rows.push([]);
         }
 
         if (token.selfClosing) {
+          take(1, refusal);
           rows.push(row);
         }
       }
@@ -628,6 +814,7 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
         const reference = attribute(token.attributes, "r");
 
         column = reference ? columnIndex(reference) : column + 1;
+        cellName = reference;
 
         /* Each cell before this one is pushed as an empty cell, so the column is checked first. */
         if (column < 0 || column >= MAX_COLUMNS) {
@@ -645,9 +832,19 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
     }
     else if (token.kind === "close") {
       if (token.name === "row") {
+        take(1, `The file is not an .xlsx file: a sheet has a row numbered ${rowNumber}.`);
         rows.push(row);
       }
       else if (token.name === "c") {
+        /* A "</c>" with no cell before it names no column. */
+        if (column < 0) {
+          continue;
+        }
+
+        if (row.length <= column) {
+          take(column + 1 - row.length, `The file is not an .xlsx file: a sheet has a cell named ${cellName}.`);
+        }
+
         while (row.length < column) {
           row.push(null);
         }
@@ -688,6 +885,10 @@ function partPath(target: string): string {
  * @server
  */
 export function readWorkbook(bytes: Uint8Array): Workbook {
+  if (bytes.length > MAX_FILE_BYTES) {
+    throw new Error(TOO_LARGE);
+  }
+
   const zip = new Zip(bytes);
   const workbookXml = zip.text("xl/workbook.xml");
   const targets = new Map<string, string>();
@@ -725,9 +926,23 @@ export function readWorkbook(bytes: Uint8Array): Workbook {
     }
   }
 
+  /*
+   * A part is unzipped and read once. Sheets that name the same part share
+   * its rows, so a workbook that lists one part many times costs one read.
+   */
+  const parts = new Map<string, Cell[][]>();
+
   return {
     sheets: listed.map((sheet) => {
-      return { name: sheet.name, rows: readSheet(zip.text(partPath(sheet.target)), context) };
+      const path = partPath(sheet.target);
+      let rows = parts.get(path);
+
+      if (!rows) {
+        rows = readSheet(zip.text(path), context);
+        parts.set(path, rows);
+      }
+
+      return { name: sheet.name, rows };
     }),
   };
 }

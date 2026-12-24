@@ -22,7 +22,7 @@ import {
   WithdrawalKind,
   money,
 } from "./models";
-import { readWorkbook } from "./xlsx";
+import { MAX_FILE_BYTES, TOO_LARGE, readWorkbook } from "./xlsx";
 
 /*
  * The columns of a pay run from payroll.payRuns as r, with each date as a
@@ -279,14 +279,137 @@ export function matchOf(payRunId: string): PayRunMatch {
 
 /* Matching */
 
+/**
+ * The most sums `debitsPaying` works out before it stops looking for a set
+ * of debits that adds up to a total. Every set of 17 debits or fewer is
+ * within it.
+ */
+export const MAX_MATCH_STEPS = 500_000;
+
 /*
+ * The smallest set of debits that adds up to a total, or null when no set
+ * does, or undefined when finding out takes more than MAX_MATCH_STEPS sums.
+ * Of two sets of the same size it is the one whose first debit comes first
+ * in `debits`.
+ *
+ * It tries no set. It walks the debits from the last to the first, and for
+ * each one keeps a map from every amount the debits after it can add up to,
+ * no larger than the total, to the fewest debits that make the amount. Two
+ * sets with the same amount are one entry, so the work is the number of
+ * amounts, never the number of sets, and each entry written is one step.
+ */
+function smallestSetPaying(totalCents: number, debits: Debit[], steps: { count: number }): Debit[] | null | undefined {
+  /* fewest[i] maps an amount to the fewest of the debits from i on that add up to it. */
+  const fewest: Map<number, number>[] = new Array(debits.length + 1);
+
+  fewest[debits.length] = new Map([[0, 0]]);
+
+  for (let index = debits.length - 1; index >= 0; index--) {
+    const after = fewest[index + 1];
+    const amounts = new Map(after);
+    const amountCents = debits[index].amountCents;
+
+    steps.count += after.size;
+
+    for (const [sumCents, count] of after) {
+      const withDebit = sumCents + amountCents;
+
+      if (withDebit > totalCents) {
+        continue;
+      }
+
+      const known = amounts.get(withDebit);
+
+      if (known === undefined || count + 1 < known) {
+        amounts.set(withDebit, count + 1);
+        steps.count++;
+      }
+    }
+
+    if (steps.count > MAX_MATCH_STEPS) {
+      return undefined;
+    }
+
+    fewest[index] = amounts;
+  }
+
+  if (!fewest[0].has(totalCents)) {
+    return null;
+  }
+
+  /* The set is read from the first debit on: a debit is in it when the debits after it make up the rest with one debit fewer. */
+  const found: Debit[] = [];
+  let needCents = totalCents;
+
+  for (let index = 0; index < debits.length && needCents > 0; index++) {
+    const count = fewest[index].get(needCents)!;
+    const rest = fewest[index + 1].get(needCents - debits[index].amountCents);
+
+    if (rest !== undefined && rest + 1 === count) {
+      found.push(debits[index]);
+      needCents -= debits[index].amountCents;
+    }
+  }
+
+  return found;
+}
+
+/*
+ * One debit for each withdrawal of a pay run, of exactly the withdrawal's
+ * amount, or null when a withdrawal has no such debit. Each withdrawal takes
+ * the first debit of its amount that no withdrawal before it took.
+ */
+function debitsOfWithdrawals(withdrawalCents: number[], debits: Debit[]): Debit[] | null {
+  const byAmount = new Map<number, Debit[]>();
+
+  for (const debit of debits) {
+    const same = byAmount.get(debit.amountCents);
+
+    if (same) {
+      same.push(debit);
+    }
+    else {
+      byAmount.set(debit.amountCents, [debit]);
+    }
+  }
+
+  const found: Debit[] = [];
+
+  for (const amountCents of withdrawalCents) {
+    const debit = byAmount.get(amountCents)?.shift();
+
+    if (!debit) {
+      return null;
+    }
+
+    found.push(debit);
+  }
+
+  return found;
+}
+
+/**
  * The debits, out of the candidates, that pay a total: one debit of exactly
  * that amount, or else the smallest set of debits that add up to it. A
  * provider may take one run as several debits, such as net pay and taxes on
  * different days. Candidates are tried in the order given, so the caller
  * puts the debits nearest the pay day first.
+ *
+ * `withdrawalCents` holds the amounts the provider's file says it takes
+ * from the bank for the run. When the candidates are so many that the
+ * smallest set is not found within MAX_MATCH_STEPS, the answer is one debit
+ * of exactly each of those amounts, or null when one of them has no debit.
+ * `steps` counts the work done, for a test. It is exported for this
+ * package's tests.
+ *
+ * @server
  */
-function debitsPaying(totalCents: number, candidates: Debit[]): Debit[] | null {
+export function debitsPaying(
+  totalCents: number,
+  withdrawalCents: number[],
+  candidates: Debit[],
+  steps: { count: number } = { count: 0 },
+): Debit[] | null {
   const exact = candidates.find((debit) => debit.amountCents === totalCents);
 
   if (exact) {
@@ -295,38 +418,17 @@ function debitsPaying(totalCents: number, candidates: Debit[]): Debit[] | null {
 
   /* Only money leaving the bank adds up to a total. */
   const debits = candidates.filter((debit) => debit.amountCents > 0 && debit.amountCents < totalCents);
+  const smallest = smallestSetPaying(totalCents, debits, steps);
 
-  function pick(from: number, count: number, needCents: number): Debit[] | null {
-    if (count === 0) {
-      return needCents === 0 ? [] : null;
-    }
+  if (smallest !== undefined) {
+    return smallest;
+  }
 
-    for (let index = from; index <= debits.length - count; index++) {
-      const debit = debits[index];
-
-      if (debit.amountCents > needCents) {
-        continue;
-      }
-
-      const rest = pick(index + 1, count - 1, needCents - debit.amountCents);
-
-      if (rest) {
-        return [debit, ...rest];
-      }
-    }
-
+  if (withdrawalCents.length < 2) {
     return null;
   }
 
-  for (let count = 2; count <= debits.length; count++) {
-    const found = pick(0, count, totalCents);
-
-    if (found) {
-      return found;
-    }
-  }
-
-  return null;
+  return debitsOfWithdrawals(withdrawalCents, debits);
 }
 
 /* The unmatched debits posted within the match window of a calendar day, the nearest day first. */
@@ -368,7 +470,11 @@ async function matchPayRun(payRun: PayRun): Promise<PayRun> {
     return payRun;
   }
 
-  const debits = debitsPaying(payRun.totalCents, unmatchedDebitsNear(payRun.paidOn));
+  const debits = debitsPaying(
+    payRun.totalCents,
+    payRun.details.withdrawals.map((withdrawal) => withdrawal.amountCents),
+    unmatchedDebitsNear(payRun.paidOn),
+  );
 
   if (!debits) {
     return payRun;
@@ -1126,6 +1232,11 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
 
   if (providers.length === 0) {
     return refused(file.name, "No payroll provider is set up, so no file can be read.");
+  }
+
+  /* The length is checked before a byte of the file is read. */
+  if (file.bytes.length > MAX_FILE_BYTES) {
+    return refused(file.name, TOO_LARGE);
   }
 
   let payrollFile: PayrollFile;

@@ -72,8 +72,8 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-/* A zip archive of text files, each deflated. */
-function zip(files: { name: string; text: string }[]): Uint8Array {
+/* A zip archive of text files, each deflated. It is exported for this package's tests. */
+export function zip(files: { name: string; text: string }[]): Uint8Array {
   const encoder = new TextEncoder();
   const parts: Uint8Array[] = [];
   const directory: Uint8Array[] = [];

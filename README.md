@@ -207,8 +207,11 @@ export async function recordDecemberPayRun(): Promise<void> {
   pay run two sets of amounts.
 - A bank debit matches a pay run when its amount equals `totalCents` and it
   posted within `matchWindowDays` of `paidOn`. Several debits match one pay
-  run when they add up to `totalCents`. The debit and the pay run can arrive
-  in either order.
+  run when they add up to `totalCents`: the smallest such set of the
+  unmatched debits in that window. When finding the set takes more than
+  500,000 steps, which more than 17 unmatched debits in the window can, the
+  pay run matches one debit of exactly each amount in its `withdrawals`. The
+  debit and the pay run can arrive in either order.
 - A pay run with a negative `totalCents` is a reversal. It matches one debit
   with the same negative `amountCents`.
 
@@ -246,7 +249,9 @@ credit a liability for the difference. It replaces the entry in
   attribute.
 - `PayrollDrop` takes `.xlsx` and `.csv` files and calls the `@rpc` function
   `importDropped(files, year?)`. `server.maxUpload` in `config.jsoc` limits
-  the files of one drop, 25 MB by default.
+  the files of one drop, 25 MB by default. One file is at most 5 MB. The
+  parts of an `.xlsx` file unzip to at most 50 MB, and its sheets hold at
+  most 5,000,000 rows and cells.
 
 ## Configuration
 
