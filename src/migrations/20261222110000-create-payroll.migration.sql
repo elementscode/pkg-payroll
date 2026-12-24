@@ -19,40 +19,6 @@
 
 create schema if not exists payroll;
 
--- waiting: no bank debit yet. matched: paid by its debits. none: the vendor
--- takes nothing from the bank for this run.
-do $$
-begin
-  create type payroll.payRunStatus as enum ('waiting', 'matched', 'none');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
-do $$
-begin
-  create type payroll.lineCategory as enum (
-    'earning',
-    'employeeTax',
-    'employerTax',
-    'deduction',
-    'employerBenefit'
-  );
-exception
-  when duplicate_object then null;
-end;
-$$;
-
--- What one withdrawal from the bank pays. taxesAndDeductions is one debit
--- that holds taxes together with deductions and the employer's share of them.
-do $$
-begin
-  create type payroll.withdrawalKind as enum ('netPay', 'taxes', 'taxesAndDeductions');
-exception
-  when duplicate_object then null;
-end;
-$$;
-
 create or replace function payroll.touchUpdatedAt()
 returns trigger
 language plpgsql
@@ -127,13 +93,18 @@ create table if not exists payroll.payRuns (
   -- The instant the run's bank debits were matched to it.
   matchedAt timestamptz,
 
-  status payroll.payRunStatus not null generated always as (
+  -- waiting: no bank debit yet. matched: paid by its debits. none: the
+  -- vendor takes nothing from the bank for this run. The list is the values
+  -- of PayRunStatus in src/models.ts.
+  status text not null generated always as (
     case
-      when totalCents = 0 then 'none'::payroll.payRunStatus
-      when matchedAt is not null then 'matched'::payroll.payRunStatus
-      else 'waiting'::payroll.payRunStatus
+      when totalCents = 0 then 'none'
+      when matchedAt is not null then 'matched'
+      else 'waiting'
     end
-  ) stored,
+  ) stored constraint payRunsStatusCheck check (
+    status in ('waiting', 'matched', 'none')
+  ),
 
   constraint payRunsVendor check (vendor <> ''),
   constraint payRunsVendorId check (vendorId <> ''),
@@ -175,7 +146,12 @@ create table if not exists payroll.payRunLines (
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
   payRunId uuid not null references payroll.payRuns (id) on delete cascade,
-  category payroll.lineCategory not null,
+
+  -- What the line is. The list is the values of LineCategory in
+  -- src/models.ts.
+  category text not null constraint payRunLinesCategoryCheck check (
+    category in ('earning', 'employeeTax', 'employerTax', 'deduction', 'employerBenefit')
+  ),
 
   -- The line's name in the vendor's file, such as 'Federal Income Tax'.
   name text not null,
@@ -194,7 +170,13 @@ create table if not exists payroll.payRunWithdrawals (
   createdAt timestamptz not null default now(),
   updatedAt timestamptz not null default now(),
   payRunId uuid not null references payroll.payRuns (id) on delete cascade,
-  kind payroll.withdrawalKind not null,
+
+  -- What one withdrawal from the bank pays. taxesAndDeductions is one debit
+  -- that holds taxes together with deductions and the employer's share of
+  -- them. The list is the values of WithdrawalKind in src/models.ts.
+  kind text not null constraint payRunWithdrawalsKindCheck check (
+    kind in ('netPay', 'taxes', 'taxesAndDeductions')
+  ),
   amountCents bigint not null,
 
   constraint payRunWithdrawalsKind unique (payRunId, kind)

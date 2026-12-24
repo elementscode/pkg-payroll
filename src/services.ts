@@ -19,6 +19,7 @@ import {
   PayrollProvider,
   PayrollReport,
   Unmatched,
+  WithdrawalKind,
   money,
 } from "./models";
 import { readWorkbook } from "./xlsx";
@@ -87,7 +88,10 @@ const PAY_RUN = sql`
     'withdrawals',
     (
       select coalesce(
-        jsonb_agg(jsonb_build_object('kind', w.kind, 'amountCents', w.amountCents) order by w.kind),
+        jsonb_agg(
+          jsonb_build_object('kind', w.kind, 'amountCents', w.amountCents)
+          order by arrayPosition(${Object.values(WithdrawalKind)}::text[], w.kind)
+        ),
         '[]'::jsonb
       )
       from payroll.payRunWithdrawals w
@@ -725,7 +729,7 @@ function insertDetails(payRunId: string, input: PayRunInput): void {
     )
     select
       ${payRunId}::uuid,
-      line.category::payroll.lineCategory,
+      line.category,
       line.name,
       line.amountCents
     from unnest(
@@ -745,7 +749,7 @@ function insertDetails(payRunId: string, input: PayRunInput): void {
     )
     select
       ${payRunId}::uuid,
-      withdrawal.kind::payroll.withdrawalKind,
+      withdrawal.kind,
       withdrawal.amountCents
     from unnest(
       ${withdrawals.map((withdrawal) => withdrawal.kind)}::text[],

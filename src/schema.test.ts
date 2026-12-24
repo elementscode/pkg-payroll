@@ -87,7 +87,79 @@ function insertRun(vendorId: string | null, label: string | null, paidOn: string
   `;
 }
 
+/*
+ * Each column that holds one of a list of values: the column, its check
+ * constraint under the name Postgres stores, which is the migration's name
+ * in snake_case, and the TypeScript enum that is the list.
+ */
+const VALUE_COLUMNS = [
+  {
+    column: "payroll.payRuns.status",
+    constraint: "pay_runs_status_check",
+    values: Object.values(PayRunStatus) as string[],
+  },
+  {
+    column: "payroll.payRunLines.category",
+    constraint: "pay_run_lines_category_check",
+    values: Object.values(LineCategory) as string[],
+  },
+  {
+    column: "payroll.payRunWithdrawals.kind",
+    constraint: "pay_run_withdrawals_kind_check",
+    values: Object.values(WithdrawalKind) as string[],
+  },
+];
+
+/*
+ * The values each check constraint of the package's tables allows, by the
+ * constraint's stored name, in the order the migration lists them. The
+ * tables are named in the query, because Elements converts a name written
+ * in the SQL and passes a ${} value as it is.
+ */
+function allowedValues(): Record<string, string[]> {
+  const rows = db.query<{ name: string; definition: string }>`
+    select
+      held.conname as name,
+      pg_get_constraintdef(held.oid) as definition
+    from pg_constraint as held
+    where
+      held.contype = 'c'
+      and held.conrelid in (
+        'payroll.payRuns'::regclass,
+        'payroll.payRunLines'::regclass,
+        'payroll.payRunWithdrawals'::regclass
+      )
+  `.all();
+
+  const allowed: Record<string, string[]> = {};
+
+  for (const row of rows) {
+    allowed[row.name] = [...row.definition.matchAll(/'((?:[^']|'')*)'::text/g)].map((found) => found[1]);
+  }
+
+  return allowed;
+}
+
 test("payroll schema", () => {
+  test("each check constraint allows exactly the values of its TypeScript enum", () => {
+    const constraints = allowedValues();
+
+    for (const each of VALUE_COLUMNS) {
+      const allowed = constraints[each.constraint] ?? [];
+      const where = `${each.column} (${each.constraint})`;
+
+      for (const value of each.values) {
+        equal(allowed.includes(value), true, `${where} does not allow "${value}", a value of the enum`);
+      }
+
+      for (const value of allowed) {
+        equal(each.values.includes(value), true, `${where} allows "${value}", which the enum does not have`);
+      }
+
+      equal(allowed, each.values, `${where} lists its values in another order than the enum`);
+    }
+  });
+
   test("recordPayRun stores a pay run with no file and reads its details from the child tables", async () => {
     const seen: PayRun[] = [];
 
@@ -169,7 +241,7 @@ test("payroll schema", () => {
       from payroll.payRuns
       where paidOn = '2033-05-14'
       group by status
-      order by status
+      order by arrayPosition(${Object.values(PayRunStatus)}::text[], status)
     `.all();
 
     equal(counts, [
@@ -217,7 +289,7 @@ test("payroll schema", () => {
       select category
       from payroll.payRunLines
       where payRunId = ${id}
-      order by category
+      order by arrayPosition(${Object.values(LineCategory)}::text[], category)
     `.all();
 
     const details = findPayRun(id).details;
@@ -228,7 +300,7 @@ test("payroll schema", () => {
     equal(details.employerBenefits, { "A line": 1 });
   });
 
-  test("Postgres refuses a line category outside the enum", async () => {
+  test("Postgres refuses a line category outside the list", async () => {
     configure({}, {});
 
     const id = await bareRun();
@@ -249,10 +321,10 @@ test("payroll schema", () => {
       `;
     });
 
-    equal(message.includes("pay_run_lines") || message.includes("line_category"), true);
+    equal(message.includes("pay_run_lines_category_check"), true);
   });
 
-  test("Postgres refuses a withdrawal kind outside the enum", async () => {
+  test("Postgres refuses a withdrawal kind outside the list", async () => {
     configure({}, {});
 
     const id = await bareRun();
@@ -271,7 +343,7 @@ test("payroll schema", () => {
       `;
     });
 
-    equal(message.includes("withdrawal_kind"), true);
+    equal(message.includes("pay_run_withdrawals_kind_check"), true);
   });
 
   test("Postgres refuses a write to a pay run's status, which is generated", async () => {

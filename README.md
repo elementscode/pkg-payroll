@@ -273,13 +273,13 @@ Schema `payroll`. Money is cents in a `bigint`. Each table also has `id`,
   pay run was read from, and a pay run that a debit is matched to, cannot be
   deleted.
 
-## Enums
+## Values
 
-The value of each member is the Postgres label. `vendor` is text, because
-each provider package names its own vendor.
+The value of each member is the value the column holds. `vendor` takes any
+text, because each provider package names its own vendor.
 
-| Postgres type | TypeScript | Values |
+| Column | TypeScript enum | Values |
 |---|---|---|
-| `payroll.payRunStatus` | `PayRunStatus` | `waiting`, `matched`, `none` |
-| `payroll.lineCategory` | `LineCategory` | `earning`, `employeeTax`, `employerTax`, `deduction`, `employerBenefit` |
-| `payroll.withdrawalKind` | `WithdrawalKind` | `netPay`, `taxes`, `taxesAndDeductions` |
+| `payRuns.status` | `PayRunStatus` | `waiting`, `matched`, `none` |
+| `payRunLines.category` | `LineCategory` | `earning`, `employeeTax`, `employerTax`, `deduction`, `employerBenefit` |
+| `payRunWithdrawals.kind` | `WithdrawalKind` | `netPay`, `taxes`, `taxesAndDeductions` |

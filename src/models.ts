@@ -54,6 +54,9 @@ export interface PayrollReport {
 /**
  * What one withdrawal from the bank pays. TaxesAndDeductions is one debit
  * that holds taxes together with deductions and the employer's share of them.
+ * The values are the ones the check constraint payRunWithdrawalsKindCheck
+ * allows in payroll.payRunWithdrawals.kind, and a test compares the two
+ * lists.
  */
 export enum WithdrawalKind {
   NetPay = "netPay",
@@ -67,7 +70,11 @@ export interface Withdrawal {
   amountCents: number;
 }
 
-/** What a line of a pay run is. Each member is one map of `PayRunDetails`. */
+/**
+ * What a line of a pay run is. Each member is one map of `PayRunDetails`.
+ * The values are the ones the check constraint payRunLinesCategoryCheck
+ * allows in payroll.payRunLines.category, and a test compares the two lists.
+ */
 export enum LineCategory {
   Earning = "earning",
   EmployeeTax = "employeeTax",
@@ -152,7 +159,9 @@ export interface PayRunInput {
 /**
  * Waiting: no bank debit has matched the run yet. Matched: its bank debits
  * add up to its total. None: the vendor takes nothing from the bank for the
- * run, so it waits for no debit.
+ * run, so it waits for no debit. The values are the ones the check
+ * constraint payRunsStatusCheck allows in payroll.payRuns.status, and a test
+ * compares the two lists.
  */
 export enum PayRunStatus {
   Waiting = "waiting",
