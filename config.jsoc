@@ -3,11 +3,14 @@
   description: "Pay runs imported from ADP or Gusto files. It stores the wages, taxes and deductions of each pay run and matches the pay run to the bank debits that paid it.",
   keywords: ["payroll import", "payroll export", "payroll records", "gross pay", "net pay", "payroll taxes", "bank matching"],
   version: "0.1.0",
+  engines: {
+    elements: ">=0.39.0-0",
+  },
 
   package: {
     peerDependencies: {
-      "@elements/app": ">=0.34.0",
-      "@elements/ui": ">=0.29.0",
+      "@elements/app": ">=0.35.0",
+      "@elements/ui": ">=0.30.0",
     },
 
     local: ["@elements/*"],

@@ -4,13 +4,13 @@
       {
         "kind": "peerDependency",
         "packageLocal": true,
-        "spec": "@elements/app@>=0.34.0",
+        "spec": "@elements/app@>=0.35.0",
         "uri": "local://@elements/app"
       },
       {
         "kind": "peerDependency",
         "packageLocal": true,
-        "spec": "@elements/ui@>=0.29.0",
+        "spec": "@elements/ui@>=0.30.0",
         "uri": "local://@elements/ui"
       },
       {
