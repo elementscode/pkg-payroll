@@ -57,6 +57,7 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/payroll/template.ehtml
+import "#app/shared/styles/page.css";
 import type { PayrollData } from "@elements/payroll/pages/payroll";
 import { Payroll } from "@elements/payroll/pages/payroll/template";
 
