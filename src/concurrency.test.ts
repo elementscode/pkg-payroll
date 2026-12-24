@@ -85,17 +85,11 @@ function unmatchedDebits(): number {
   `.firstOrThrow().count;
 }
 
-/* The message of what each call threw, or "" for a call that threw nothing. */
-async function settled(calls: Promise<unknown>[]): Promise<string[]> {
-  return await Promise.all(calls.map(async (call) => {
-    try {
-      await call;
-    } catch (error) {
-      return (error as Error).message;
-    }
-
-    return "";
-  }));
+/* The message of what each call threw. A call that threw nothing has none. */
+function messages(outcomes: PromiseSettledResult<unknown>[]): string[] {
+  return outcomes.flatMap((outcome) => {
+    return outcome.status === "rejected" ? [(outcome.reason as Error).message] : [];
+  });
 }
 
 test("payroll concurrency", () => {
@@ -138,7 +132,7 @@ test("payroll concurrency", () => {
       reportDebit({ externalId: crypto.randomUUID(), postedOn: `2040-${month}-15`, amountCents: 700000, description: RACE_DEBIT }),
     ]);
 
-    equal((await settled(arrivals)).filter((message) => message !== ""), []);
+    equal(messages(await Promise.allSettled(arrivals)), []);
     equal(waitingRuns(), 0);
     equal(unmatchedDebits(), 0);
 
@@ -160,7 +154,7 @@ test("payroll concurrency", () => {
       const corrected = importFiles([acmeFile(`race-corrected-${month}.csv`, [`2041-${month}-15,800000,150000,50000,500000`])]);
       const reported = reportDebit({ externalId: crypto.randomUUID(), postedOn: `2041-${month}-16`, amountCents: 5000, description: RACE_DEBIT });
 
-      equal(await settled([reported]), [""]);
+      equal(messages(await Promise.allSettled([reported])), []);
 
       // The file is imported, or refused because the debit got there first
       // and the run is matched to 705000.
