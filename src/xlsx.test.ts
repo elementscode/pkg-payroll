@@ -87,6 +87,40 @@ test("xlsx", () => {
     equal(cellCents(undefined), 0);
   });
 
+  test("an amount is read one way, and text written any other way is refused, never read as another amount", () => {
+    equal(cellCents(text("1,234.56")), 123456);
+    equal(cellCents(text("1,234,567.89")), 123456789);
+    equal(cellCents(text("(1,234.56)")), -123456);
+    equal(cellCents(text("-1234.5")), -123450);
+    equal(cellCents(text("-$5")), -500);
+    equal(cellCents(text("$-5.25")), -525);
+    equal(cellCents(text(".5")), 50);
+    equal(cellCents(text("12.")), 1200);
+    equal(cellCents(text("(0.00)")), 0);
+    equal(cellCents(text("")), 0);
+    equal(cellCents(null), 0);
+
+    /* The cents after a comma, as in Germany and France: 1.234,56 is not 1 dollar and 23 cents. */
+    equal(refusal(() => cellCents(text("1.234,56"))), 'The text "1.234,56" is not an amount.');
+    equal(refusal(() => cellCents(text("1 234,56"))), 'The text "1 234,56" is not an amount.');
+    equal(refusal(() => cellCents(text("1234,56"))), 'The text "1234,56" is not an amount.');
+    equal(refusal(() => cellCents(text("12,34.56"))), 'The text "12,34.56" is not an amount.');
+    equal(refusal(() => cellCents(text("1.234"))), 'The text "1.234" is not an amount.');
+    equal(refusal(() => cellCents(text("1 234.56"))), 'The text "1 234.56" is not an amount.');
+    equal(refusal(() => cellCents(text("(-5)"))), 'The text "(-5)" is not an amount.');
+    equal(refusal(() => cellCents(text("--5"))), 'The text "--5" is not an amount.');
+    equal(refusal(() => cellCents(text("1e3"))), 'The text "1e3" is not an amount.');
+
+    /* A number cell holds what Excel holds. A part of a cent is refused, and the hair a binary fraction is off is not. */
+    equal(cellCents(number(0.07)), 7);
+    equal(cellCents(number(1250.5)), 125050);
+    equal(cellCents(number(-19.99)), -1999);
+    equal(refusal(() => cellCents(number(12.345))), 'The text "12.345" is not an amount.');
+
+    /* A text of 200,000 digits is refused by its length, before any expression runs on it. */
+    equal(refusal(() => cellCents(text("1".repeat(200_000)))).endsWith("is not an amount."), true);
+  });
+
   test("cellCents refuses text that is not an amount, and names the text", () => {
     equal(refusal(() => cellCents(text("n/a"))), 'The text "n/a" is not an amount.');
     equal(refusal(() => cellCents(text("12.3.4"))), 'The text "12.3.4" is not an amount.');

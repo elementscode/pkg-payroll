@@ -66,28 +66,62 @@ export function cellText(cell: Cell | undefined): string {
   return String(cell.value);
 }
 
-/* Digits with an optional minus sign and an optional decimal part: "1250", "-12.34", ".5". */
-const AMOUNT = /^-?(\d+(\.\d*)?|\.\d+)$/;
+/*
+ * The digits of an amount, with no sign and no "$": whole dollars written
+ * plainly ("1250") or with a comma before each group of three digits
+ * ("1,250"), then at most two decimals after a point ("1,250.5", "12."), or
+ * a point and one or two decimals alone (".5"). Each character is read
+ * once: the expression is anchored and no two parts of it can match the same
+ * character.
+ */
+const AMOUNT_DIGITS = /^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{0,2})?$|^\.\d{1,2}$/;
+
+/* The longest text read as an amount. A longer text is not an amount, and no expression runs on it. */
+const MAX_AMOUNT_LENGTH = 40;
 
 /*
  * The number an amount written as text holds, or undefined when the text is
- * not an amount. "$1,250.00" is 1250, and "(1,234.56)" is -1234.56, because
- * accounting notation writes a negative amount in parentheses.
+ * not an amount written the one way this reads: a point before the cents
+ * and commas between groups of three digits. "$1,250.00" is 1250,
+ * "-1234.5" is -1234.5, and "(1,234.56)" is -1234.56, because accounting
+ * notation writes a negative amount in parentheses. A "-" comes before or
+ * after the "$". Any other text is refused and never read as some other
+ * amount: "1.234,56" and "1 234,56", which write the cents after a comma,
+ * a third decimal, a space between digits, and two signs at once.
  */
 function amountOf(text: string): number | undefined {
-  let digits = text.replace(/[$,\s]/g, "");
-  let sign = 1;
+  let digits = text.trim();
+  let negative = false;
 
-  if (digits.startsWith("(") && digits.endsWith(")")) {
-    digits = digits.slice(1, -1);
-    sign = -1;
-  }
-
-  if (!AMOUNT.test(digits)) {
+  if (digits.length > MAX_AMOUNT_LENGTH) {
     return undefined;
   }
 
-  return sign * Number(digits);
+  if (digits.startsWith("(") && digits.endsWith(")")) {
+    digits = digits.slice(1, -1);
+    negative = true;
+  }
+  else if (digits.startsWith("-")) {
+    digits = digits.slice(1);
+    negative = true;
+  }
+
+  if (digits.startsWith("$")) {
+    digits = digits.slice(1);
+
+    if (!negative && digits.startsWith("-")) {
+      digits = digits.slice(1);
+      negative = true;
+    }
+  }
+
+  if (!AMOUNT_DIGITS.test(digits)) {
+    return undefined;
+  }
+
+  const amount = Number(digits.replaceAll(",", ""));
+
+  return negative ? -amount : amount;
 }
 
 /**
@@ -118,9 +152,21 @@ export function cellNumber(cell: Cell | undefined): number {
   return amount;
 }
 
-/** A cell that holds dollars, as whole cents. It throws as `cellNumber` does. */
+/**
+ * A cell that holds dollars, as whole cents. It throws as `cellNumber`
+ * does, and also for a number cell that holds a part of a cent, such as
+ * 12.345, so no amount is rounded to cents the file does not state.
+ */
 export function cellCents(cell: Cell | undefined): number {
-  return Math.round(cellNumber(cell) * 100);
+  const cents = cellNumber(cell) * 100;
+  const whole = Math.round(cents);
+
+  /* A number cell is a binary fraction, so 0.07 times 100 is a hair off 7. A thousandth of a cent is far past that. */
+  if (!(Math.abs(cents - whole) < 0.001)) {
+    throw new Error(`The text "${cellText(cell)}" is not an amount.`);
+  }
+
+  return whole === 0 ? 0 : whole;
 }
 
 /**
