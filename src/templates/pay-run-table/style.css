@@ -1,0 +1,65 @@
+@layer reset, tokens, base, components, templates, utilities, overrides;
+
+@layer templates {
+  /* Ten columns share one row, so the cells are set closer than a table's
+     usual spacing. The Table reads the token. */
+  .payroll-pay-run-table {
+    --item-padding-x: var(--space-2);
+  }
+
+  .payroll-pay-run-table th,
+  .payroll-pay-run-table td {
+    font-size: var(--text-sm);
+  }
+
+  /* The pay date of a row stays in view while the amounts scroll under it
+     in a frame narrower than the table, with a hairline at its edge. */
+  .payroll-pay-run-table .payroll-pay-run-date {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    background: var(--surface-bg);
+    box-shadow: inset calc(var(--surface-border-width) * -1) 0 0 var(--rule);
+  }
+
+  /* The cell over the pay dates is filled as the header row is, and the
+     cell under them as the row of totals is. */
+  .payroll-pay-run-table thead .payroll-pay-run-date {
+    background: linear-gradient(var(--table-head-bg), var(--table-head-bg)), var(--surface-bg);
+  }
+
+  .payroll-pay-run-table tfoot .payroll-pay-run-date {
+    background: linear-gradient(var(--bg-soft), var(--bg-soft)), var(--surface-bg);
+  }
+
+  /* The notes of a pay run are a line across the table. They stay in
+     view at the table's start while the amounts scroll, in a measure
+     that reads well. */
+  .payroll-pay-run-notes {
+    position: sticky;
+    inset-inline-start: var(--table-frame-spacing, var(--space-2));
+    display: inline-block;
+    max-width: min(100%, 40rem);
+  }
+
+  /* The Table shades the side more columns are on. On the side of the
+     pay dates that shade would be under their column, so it is not drawn. */
+  .payroll-pay-run-table.table-container[data-more-left] {
+    --table-more-left: transparent;
+  }
+
+  /* While amounts are scrolled under the pay dates, the edge of their
+     column casts a soft shadow over the amounts instead. */
+  .payroll-pay-run-table[data-more-left] .payroll-pay-run-date {
+    box-shadow:
+      inset calc(var(--surface-border-width) * -1) 0 0 var(--rule),
+      var(--space-2) 0 var(--space-2) calc(var(--space-2) * -1) var(--scroll-more);
+  }
+
+  /* A hovered row is filled with a tint that lets what is under it show.
+     The pay date covers the amounts that scroll under it, so its tint is
+     drawn over the frame's own fill. */
+  .payroll-pay-run-table tbody tr:hover .payroll-pay-run-date {
+    background: linear-gradient(var(--item-highlight), var(--item-highlight)), var(--surface-bg);
+  }
+}

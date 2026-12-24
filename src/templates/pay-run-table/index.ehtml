@@ -1,3 +1,4 @@
+import "./style.css";
 import { Badge } from "@elements/ui/badge";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
 import { PayRunStatus, PayRunSummary, PayRunYear, money } from "../../models";
@@ -21,9 +22,11 @@ function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: st
 
 /**
  * The pay runs of one year as a table, newest first, with the year's totals
- * in the last row. A run with notes has them in a row of their own under it. The four headings of two words may wrap onto a second
- * line, so the ten columns fit a page 1080px wide without scrolling. In a
- * narrower frame the table scrolls sideways inside its own frame. `link`
+ * in the last row. A run with notes has them in a row of their own under
+ * it. The four headings of two words may wrap onto a second line and the
+ * cells are set close, so the ten columns fit a frame 1010px wide without
+ * scrolling. In a narrower frame the amounts scroll sideways under the pay
+ * dates, which stay in view. `link`
  * returns the app's link for the pay run with an id, or null. The pay date
  * of a pay run with a link is that link, and the pay date of a pay run with
  * null is plain text. `link` itself is null in an app with no record of its
@@ -37,7 +40,7 @@ function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: st
     <table>
       <thead>
         <tr>
-          <TableHead>Pay date</TableHead>
+          <TableHead class="payroll-pay-run-date">Pay date</TableHead>
           <TableHead>Provider</TableHead>
           <TableHead align="end">Gross</TableHead>
           <TableHead align="end" wrap>Employee taxes</TableHead>
@@ -51,7 +54,7 @@ function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: st
       </thead>
       <tbody e:for={payRun of year.payRuns}>
         <tr>
-          <TableCell class="tabular">
+          <TableCell class="payroll-pay-run-date tabular">
             <a e:if={hrefOf(link, payRun.id) !== null} class="link-action" href={hrefOf(link, payRun.id) ?? ""}>{payRun.paidOn}</a>
             <span e:else>{payRun.paidOn}</span>
           </TableCell>
@@ -68,12 +71,14 @@ function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: st
           </TableCell>
         </tr>
         <tr e:if={payRun.notes.length > 0}>
-          <TableCell colspan={10} wrap class="text-ink-soft">{payRun.notes.join(" ")}</TableCell>
+          <TableCell colspan={10} wrap class="text-ink-soft">
+            <span class="payroll-pay-run-notes">{payRun.notes.join(" ")}</span>
+          </TableCell>
         </tr>
       </tbody>
       <tfoot>
         <tr>
-          <TableHead>{year.payRuns.length} pay runs</TableHead>
+          <TableHead class="payroll-pay-run-date">{year.payRuns.length} pay runs</TableHead>
           <TableCell></TableCell>
           <TableCell align="end">{money(year.grossCents)}</TableCell>
           <TableCell align="end">{money(year.employeeTaxesCents)}</TableCell>
