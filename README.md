@@ -57,18 +57,20 @@ export default function route(req: Request, res: Response) {
 ```
 
 ```ehtml app/pages/payroll/template.ehtml
-import "#app/shared/styles/page.css";
+import "./style.css";
 import type { PayrollData } from "@elements/payroll/pages/payroll";
 import { Payroll } from "@elements/payroll/pages/payroll/template";
 
 <html lang="en" (data: PayrollData)>
-  <head>
-    <title>{data.title}</title>
-  </head>
+  <head><title>{data.title}</title></head>
   <body>
     <Payroll {data} links={{ payRun: null }} />
   </body>
 </html>
+```
+
+```css app/pages/payroll/style.css
+@import "#app/shared/styles/page.css";
 ```
 
 `payRun: null` draws every pay date as plain text. An app with a record of
