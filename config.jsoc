@@ -1,6 +1,6 @@
 {
   name: "@elements/payroll",
-  description: "Pay runs imported from a payroll provider such as ADP or Gusto: reads the files the provider exports, stores the wages, taxes and deductions of each pay run, and matches it to the bank debits that paid it.",
+  description: "Pay runs imported from ADP or Gusto files. It stores the wages, taxes and deductions of each pay run and matches the pay run to the bank debits that paid it.",
   keywords: ["payroll import", "payroll export", "payroll records", "gross pay", "net pay", "payroll taxes", "bank matching"],
   version: "0.1.0",
 
