@@ -123,24 +123,24 @@ Each function has the `@server` build tag. `importFiles`, `recordPayRun` and
 `reportDebit` are async and must be awaited, because they await the app's
 hooks.
 
-| Function | Result |
-|---|---|
-| `importFiles(files: { name, bytes }[]): Promise<ImportReport>` | Imports each file with the provider that recognizes it, each file in one `db.tx()`. `bytes` is a `Uint8Array`. A pay run already imported with the same amounts is skipped, and one with other amounts is changed and reported to `onPayRunChanged`. A refused file stores and changes nothing. An `ImportReport` is `{ files, addedCount, changedCount, skippedCount, refusedCount }`, and each of `files` is `{ name, imported, reason, vendor, report, added, changed, skipped }`. |
-| `recordPayRun(input: PayRunInput): Promise<{ payRun, isNew, isChanged }>` | Stores a pay run that comes from no file, calls `onPayRun` in the same `db.tx()` and matches the pay run to the debits already reported. |
-| `reportDebit({ externalId, postedOn, amountCents, description? }): Promise<Debit>` | Records a bank debit and matches it to its pay run when the pay run is stored. `externalId` is the app's id for the bank transaction, a UUID. The same `externalId` again changes nothing. |
-| `unmatched(): Unmatched` | `{ debitsWithoutPayRun, payRunsWithoutDebit, amountDifferences }`, the last a list of `{ payRun, debits, differenceCents }`. |
-| `listPayRuns(): PayRun[]` | Every pay run with its details, the newest `paidOn` first. |
-| `countPayRuns(): number` | The number of stored pay runs. |
-| `payRunYears(): number[]` | The calendar years that have a pay run, the newest first. |
-| `payRunYear(year): PayRunYear` | The pay runs paid in one year as `PayRunSummary` rows, with the year's sums. |
-| `findPayRun(id): PayRun` | The pay run with an id. |
-| `matchOf(payRunId): PayRunMatch` | `{ payRun, matched, debits }`. |
-| `debitsOf(payRunId): Debit[]` | The bank debits matched to a pay run. |
-| `findDebit(id): Debit`, `findDebitByExternalId(externalId): Debit` | The bank debit with payroll's id, or with the app's id. |
-| `payrollData(report?, year?): PayrollData` | The data of the payroll page, with no `authorize` call. |
-| `fileWords(file)`, `debitWords(match)` | The text the import report writes for a file and for a pay run's bank debits. |
-| `readWorkbook(bytes): Workbook`, `writeWorkbook(sheets): Uint8Array`, `readCsv(text): string[][]` | Read and write an `.xlsx` file, and read CSV text. |
-| `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `cellDay`, `serialToDay`, `dayToSerial`, `SheetTable` | Helpers for a provider that reads cells. `cellCents` reads `"(1,234.56)"` as a negative amount and throws on text that is not an amount. |
+| Function | Result | Access |
+|---|---|---|
+| `importFiles(files: { name, bytes }[]): Promise<ImportReport>` | Imports each file with the provider that recognizes it, each file in one `db.tx()`. `bytes` is a `Uint8Array`. A pay run already imported with the same amounts is skipped, and one with other amounts is changed and reported to `onPayRunChanged`. A refused file stores and changes nothing. An `ImportReport` is `{ files, addedCount, changedCount, skippedCount, refusedCount }`, and each of `files` is `{ name, imported, reason, vendor, report, added, changed, skipped }`. | the caller authorizes |
+| `recordPayRun(input: PayRunInput): Promise<{ payRun, isNew, isChanged }>` | Stores a pay run that comes from no file, calls `onPayRun` in the same `db.tx()` and matches the pay run to the debits already reported. | the caller authorizes |
+| `reportDebit({ externalId, postedOn, amountCents, description? }): Promise<Debit>` | Records a bank debit and matches it to its pay run when the pay run is stored. `externalId` is the app's id for the bank transaction, a UUID. The same `externalId` again changes nothing. | the caller authorizes |
+| `unmatched(): Unmatched` | `{ debitsWithoutPayRun, payRunsWithoutDebit, amountDifferences }`, the last a list of `{ payRun, debits, differenceCents }`. | the caller authorizes |
+| `listPayRuns(): PayRun[]` | Every pay run with its details, the newest `paidOn` first. | the caller authorizes |
+| `countPayRuns(): number` | The number of stored pay runs. | the caller authorizes |
+| `payRunYears(): number[]` | The calendar years that have a pay run, the newest first. | the caller authorizes |
+| `payRunYear(year): PayRunYear` | The pay runs paid in one year as `PayRunSummary` rows, with the year's sums. | the caller authorizes |
+| `findPayRun(id): PayRun` | The pay run with an id. | the caller authorizes |
+| `matchOf(payRunId): PayRunMatch` | `{ payRun, matched, debits }`. | the caller authorizes |
+| `debitsOf(payRunId): Debit[]` | The bank debits matched to a pay run. | the caller authorizes |
+| `findDebit(id): Debit`, `findDebitByExternalId(externalId): Debit` | The bank debit with payroll's id, or with the app's id. | the caller authorizes |
+| `payrollData(report?, year?): PayrollData` | The data of the payroll page. | the caller authorizes |
+| `fileWords(file)`, `debitWords(match)` | The text the import report writes for a file and for a pay run's bank debits. | reads no data |
+| `readWorkbook(bytes): Workbook`, `writeWorkbook(sheets): Uint8Array`, `readCsv(text): string[][]` | Read and write an `.xlsx` file, and read CSV text. | reads no data |
+| `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `cellDay`, `serialToDay`, `dayToSerial`, `SheetTable` | Helpers for a provider that reads cells. `cellCents` reads `"(1,234.56)"` as a negative amount and throws on text that is not an amount. | reads no data |
 
 A provider package exports one `PayrollProvider`:
 `{ vendor: string, recognizes(file: PayrollFile): boolean, read(file: PayrollFile): PayrollReport }`.
