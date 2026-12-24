@@ -1,8 +1,8 @@
-import { test, equal } from "@elements/app";
+import { test, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { Debit } from "./models";
-import { MAX_MATCH_STEPS, debitsPaying, findPayRun, importFiles, recordPayRun } from "./services";
-import { acme } from "./testing";
+import { MAX_FILE_NAME_LENGTH, MAX_MATCH_STEPS, debitsPaying, fileNameOf, findPayRun, importFiles, recordPayRun } from "./services";
+import { acme, acmeFile } from "./testing";
 import { MAX_CELLS, MAX_FILE_BYTES, MAX_UNZIPPED_BYTES, readSheet, readWorkbook, tokens } from "./xlsx";
 import { zip } from "./xlsx-writer";
 
@@ -258,6 +258,41 @@ test("hostile input", () => {
     const absolute = workbookOf([{ name: "Runs", target: "/etc/hosts" }], [], more);
 
     equal(refusal(() => readWorkbook(absolute)), "The file is not an .xlsx file: it has no etc/hosts.");
+  });
+
+  test("a file's name is stored and shown as text of at most 255 characters, with no control character and no path separator", async () => {
+    configure({}, { providers: [acme] });
+
+    equal(MAX_FILE_NAME_LENGTH, 255);
+    equal(fileNameOf("../../etc/cron.d/x"), "....etccron.dx");
+    equal(fileNameOf("C:\\Windows\\system32\\x.csv"), "C:Windowssystem32x.csv");
+    equal(fileNameOf("/tmp/elements-payroll-absolute"), "tmpelements-payroll-absolute");
+    equal(fileNameOf("march\r\nSet-Cookie: a=b\u0000\u001b[2J\u007f\u0085.csv"), "marchSet-Cookie: a=b[2J.csv");
+    equal(fileNameOf("Löhne März 2043.csv"), "Löhne März 2043.csv");
+    equal(fileNameOf("a".repeat(200_000)).length, 255);
+    equal(fileNameOf("/".repeat(200_000)), "");
+    equal(fileNameOf(undefined as unknown as string), "");
+
+    /* The name of an imported file is cleaned before the file's row is written, and the report shows the same text. */
+    const file = acmeFile(`../../etc/x\n${"n".repeat(400)}.csv`, ["2043-03-14,800000,150000,50000,500000"]);
+    const report = await importFiles([file]);
+    const name = `....etcx${"n".repeat(247)}`;
+
+    equal(report.files.map((each) => [each.imported, each.name]), [[true, name]]);
+
+    const stored = db.query<{ name: string }>`
+      select f.name
+      from payroll.files f
+      join payroll.payRuns r on r.fileId = f.id
+      where r.paidOn = '2043-03-14'
+    `.all();
+
+    equal(stored.map((row) => row.name), [name]);
+
+    /* A refused file's name is cleaned too. */
+    const refusedReport = await importFiles([{ name: "..\\..\\notes\u0007.txt", bytes: new TextEncoder().encode("hello") }]);
+
+    equal(refusedReport.files.map((each) => [each.imported, each.name]), [[false, "....notes.txt"]]);
   });
 
   test("a line named __proto__ or constructor is stored and read back as a line like any other", async () => {

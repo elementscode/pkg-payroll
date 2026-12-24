@@ -276,7 +276,7 @@ Schema `payroll`. Money is cents in a `bigint`. Each table also has `id`,
 
 | Table | Columns |
 |---|---|
-| `payroll.files` | `name`, `sha256` (unique, so the same bytes are one row under any name), `vendor`, `report` |
+| `payroll.files` | `name` (the file's name as text, at most 255 characters, with control characters and the path separators `/` and `\` left out), `sha256` (unique, so the same bytes are one row under any name), `vendor`, `report` |
 | `payroll.payRuns` | `fileId` (or null), `vendor`, `vendorId`, `label`, `paidOn`, `periodStartsOn`, `periodEndsOn`, `employees`, `grossCents`, `employeeTaxesCents`, `employerTaxesCents`, `benefitsEmployerCents`, `deductionsCents`, `netPayCents`, `totalCents` (what the vendor takes from the bank), `matchedAt`, `status` |
 | `payroll.payRunLines` | `payRunId`, `category`, `name`, `amountCents`. Unique on `(payRunId, category, name)`. |
 | `payroll.payRunWithdrawals` | `payRunId`, `kind`, `amountCents`. Unique on `(payRunId, kind)`. The withdrawals of a pay run add up to its `totalCents`, checked at commit. |

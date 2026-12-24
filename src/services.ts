@@ -1274,6 +1274,40 @@ function matchesOf(payRunIds: string[]): PayRunMatch[] {
   });
 }
 
+/** The most characters of a file's name that are stored in payroll.files.name and shown in a report: 255. */
+export const MAX_FILE_NAME_LENGTH = 255;
+
+/**
+ * A file's name as it is stored and shown. The name comes from the browser
+ * and is only ever text: it is never a path, and no file is opened or
+ * written under it. Control characters and the path separators "/" and "\"
+ * are left out, and the name ends at MAX_FILE_NAME_LENGTH characters. Each
+ * character of the name is read once, and the walk stops when 255 are kept.
+ * A value that is not text is the empty name.
+ *
+ * @server
+ */
+export function fileNameOf(name: string): string {
+  let kept = "";
+
+  if (typeof name !== "string") {
+    return kept;
+  }
+
+  for (let at = 0; at < name.length && kept.length < MAX_FILE_NAME_LENGTH; at++) {
+    const code = name.charCodeAt(at);
+
+    /* The control characters are below the space, and from DEL through the end of the second control block. */
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || name[at] === "/" || name[at] === "\\") {
+      continue;
+    }
+
+    kept += name[at];
+  }
+
+  return kept;
+}
+
 async function importFile(file: DroppedFile): Promise<FileReport> {
   const providers = payrollHooks().providers ?? [];
 
@@ -1368,7 +1402,8 @@ export async function importFiles(files: DroppedFile[]): Promise<ImportReport> {
   const report: ImportReport = { files: [], addedCount: 0, changedCount: 0, skippedCount: 0, refusedCount: 0 };
 
   for (const file of files) {
-    const result = await importFile(file);
+    /* The name the browser sent is cleaned once, here, so the stored row, the provider and the report all have the same text. */
+    const result = await importFile({ name: fileNameOf(file.name), bytes: file.bytes });
 
     report.files.push(result);
     report.addedCount += result.added.length;
