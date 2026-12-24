@@ -1,6 +1,6 @@
 {
   name: "@elements/payroll",
-  description: "Payroll records: pay runs read from the files a payroll provider exports, each matched to the bank debits that paid it, on one page with a drop area.",
+  description: "Payroll records of salaries, wages and taxes: pay runs read from the files a payroll provider exports, each matched to the debits that paid it, on one page with a drop area.",
   version: "0.1.0",
 
   package: {
