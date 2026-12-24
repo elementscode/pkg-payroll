@@ -1,4 +1,11 @@
+import { ValidationError } from "@elements/app";
 import { inflateRawSync } from "#zlib";
+
+/*
+ * Every refusal this file throws is a ValidationError: text written for
+ * the person who dropped the file. `importFiles` shows the text of a
+ * ValidationError and of no other error.
+ */
 
 /**
  * The most bytes one imported file has: 5 MB. `importFiles` and
@@ -127,7 +134,7 @@ function amountOf(text: string): number | undefined {
 /**
  * The number of a number cell, or of a string cell that holds an amount such
  * as "1,250.00" or "(1,250.00)", which is negative. An empty cell and a cell
- * of spaces are 0. It throws an Error that names the text when a cell holds
+ * of spaces are 0. It throws a ValidationError that names the text when a cell holds
  * anything else, so an amount that cannot be read is never counted as 0.
  */
 export function cellNumber(cell: Cell | undefined): number {
@@ -146,7 +153,7 @@ export function cellNumber(cell: Cell | undefined): number {
   const amount = cell.type === "string" ? amountOf(cell.value) : undefined;
 
   if (amount === undefined) {
-    throw new Error(`The text "${cell.value}" is not an amount.`);
+    throw new ValidationError(`The text "${cell.value}" is not an amount.`);
   }
 
   return amount;
@@ -163,7 +170,7 @@ export function cellCents(cell: Cell | undefined): number {
 
   /* A number cell is a binary fraction, so 0.07 times 100 is a hair off 7. A thousandth of a cent is far past that. */
   if (!(Math.abs(cents - whole) < 0.001)) {
-    throw new Error(`The text "${cellText(cell)}" is not an amount.`);
+    throw new ValidationError(`The text "${cellText(cell)}" is not an amount.`);
   }
 
   return whole === 0 ? 0 : whole;
@@ -263,7 +270,7 @@ export class SheetTable {
     const column = this.columns.get(heading);
 
     if (column === undefined) {
-      throw new Error(`${this.title} has no ${heading} column.`);
+      throw new ValidationError(`${this.title} has no ${heading} column.`);
     }
 
     return row.cells[column];
@@ -278,7 +285,7 @@ export class SheetTable {
   }
 
   /**
-   * The cell as whole cents. It throws an Error that names the row, the
+   * The cell as whole cents. It throws a ValidationError that names the row, the
    * column and the text when the cell holds text that is not an amount.
    */
   cents(row: SheetRow, heading: string): number {
@@ -288,7 +295,7 @@ export class SheetTable {
       return cellCents(cell);
     }
     catch {
-      throw new Error(
+      throw new ValidationError(
         `${this.title} has "${cellText(cell)}" in the ${heading} column of row ${row.number}, and that text is not an amount.`,
       );
     }
@@ -322,7 +329,7 @@ function readDirectory(view: DataView, bytes: Uint8Array): Map<string, ZipEntry>
   }
 
   if (end < 0) {
-    throw new Error("The file is not an .xlsx file: it is not a zip archive.");
+    throw new ValidationError("The file is not an .xlsx file: it is not a zip archive.");
   }
 
   const count = view.getUint16(end + 10, true);
@@ -332,7 +339,7 @@ function readDirectory(view: DataView, bytes: Uint8Array): Map<string, ZipEntry>
 
   for (let index = 0; index < count; index++) {
     if (at + 46 > bytes.length || view.getUint32(at, true) !== DIRECTORY_ENTRY) {
-      throw new Error("The file is not an .xlsx file: its zip directory is damaged.");
+      throw new ValidationError("The file is not an .xlsx file: its zip directory is damaged.");
     }
 
     const nameLength = view.getUint16(at + 28, true);
@@ -377,13 +384,13 @@ class Zip {
     const entry = this.entries.get(name);
 
     if (!entry) {
-      throw new Error(`The file is not an .xlsx file: it has no ${name}.`);
+      throw new ValidationError(`The file is not an .xlsx file: it has no ${name}.`);
     }
 
     const at = entry.headerOffset;
 
     if (at + 30 > this.bytes.length || this.view.getUint32(at, true) !== LOCAL_HEADER) {
-      throw new Error("The file is not an .xlsx file: its zip archive is damaged.");
+      throw new ValidationError("The file is not an .xlsx file: its zip archive is damaged.");
     }
 
     /* The local header repeats the name and has its own extra field, then the data. */
@@ -395,11 +402,11 @@ class Zip {
     }
 
     if (entry.method !== 8) {
-      throw new Error(`The file is not an .xlsx file: ${name} uses a compression this reader does not know.`);
+      throw new ValidationError(`The file is not an .xlsx file: ${name} uses a compression this reader does not know.`);
     }
 
     if (this.unzippedLeft <= 0) {
-      throw new Error(TOO_MUCH_UNZIPPED);
+      throw new ValidationError(TOO_MUCH_UNZIPPED);
     }
 
     let inflated: Uint8Array;
@@ -410,10 +417,10 @@ class Zip {
     }
     catch (error) {
       if ((error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE") {
-        throw new Error(TOO_MUCH_UNZIPPED);
+        throw new ValidationError(TOO_MUCH_UNZIPPED);
       }
 
-      throw new Error("The file is not an .xlsx file: its zip archive is damaged.");
+      throw new ValidationError("The file is not an .xlsx file: its zip archive is damaged.");
     }
 
     return new TextDecoder().decode(this.counted(inflated));
@@ -422,7 +429,7 @@ class Zip {
   /* Takes a part's unzipped bytes from what is left of MAX_UNZIPPED_BYTES, and throws when they pass it. */
   private counted(part: Uint8Array): Uint8Array {
     if (part.length > this.unzippedLeft) {
-      throw new Error(TOO_MUCH_UNZIPPED);
+      throw new ValidationError(TOO_MUCH_UNZIPPED);
     }
 
     this.unzippedLeft -= part.length;
@@ -817,11 +824,11 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
     const totalLeft = context.cellsLeft ?? MAX_CELLS;
 
     if (count > totalLeft) {
-      throw new Error(TOO_MANY_CELLS);
+      throw new ValidationError(TOO_MANY_CELLS);
     }
 
     if (count > sheetLeft) {
-      throw new Error(refusal);
+      throw new ValidationError(refusal);
     }
 
     sheetLeft -= count;
@@ -836,7 +843,7 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
 
         /* Each row before this one is pushed as an empty row, so the number is checked first. */
         if (!Number.isInteger(r) || r <= rowNumber || r > MAX_ROWS) {
-          throw new Error(refusal);
+          throw new ValidationError(refusal);
         }
 
         rowNumber = r;
@@ -864,7 +871,7 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
 
         /* Each cell before this one is pushed as an empty cell, so the column is checked first. */
         if (column < 0 || column >= MAX_COLUMNS) {
-          throw new Error(`The file is not an .xlsx file: a sheet has a cell named ${reference}.`);
+          throw new ValidationError(`The file is not an .xlsx file: a sheet has a cell named ${reference}.`);
         }
 
         type = attribute(token.attributes, "t") ?? "";
@@ -925,14 +932,14 @@ function partPath(target: string): string {
  * string cells, and the styles say which number cells are dates. It is
  * unzipped with Node's zlib, so it runs on the server only.
  *
- * It throws an Error that says what is wrong when the bytes are not an .xlsx
+ * It throws a ValidationError that says what is wrong when the bytes are not an .xlsx
  * file.
  *
  * @server
  */
 export function readWorkbook(bytes: Uint8Array): Workbook {
   if (bytes.length > MAX_FILE_BYTES) {
-    throw new Error(TOO_LARGE);
+    throw new ValidationError(TOO_LARGE);
   }
 
   const zip = new Zip(bytes);

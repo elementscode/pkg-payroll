@@ -709,12 +709,19 @@ function isZip(bytes: Uint8Array): boolean {
   return bytes.length > 3 && bytes[0] === 0x50 && bytes[1] === 0x4b;
 }
 
-function messageOf(error: unknown): string {
-  if (error instanceof Error) {
+/*
+ * The reason a file is refused for an error thrown while it was read or
+ * stored: the text of a ValidationError, which its author wrote for the
+ * person who dropped the file. Any other error is thrown on and no word of
+ * it is put in the report: a database error, or an error in a provider or in
+ * the app's hook, can name tables, queries and values no browser should see.
+ */
+function reasonOf(error: unknown): string {
+  if (error instanceof ValidationError) {
     return error.message;
   }
 
-  return String(error);
+  throw error;
 }
 
 /* The five maps of a pay run's details, each with the category its lines are stored under. */
@@ -917,7 +924,7 @@ async function changePayRun(stored: PayRun, input: PayRunInput, fileId: string |
   }
 
   if (hooks.onPayRun && !hooks.onPayRunChanged) {
-    throw new Error(
+    throw new ValidationError(
       `@elements/payroll: the file changes the pay run of ${stored.paidOn}, which is already imported. Pass an onPayRunChanged function to payroll.configure() so the app can correct what it recorded for the run.`,
     );
   }
@@ -1073,7 +1080,7 @@ async function storePayRun(input: PayRunInput, fileId: string | null, written: S
  *
  * It throws a ValidationError when the run cannot be stored, and when the
  * stored run is matched to bank debits and the new total differs. It throws
- * an Error when the amounts differ and the app passed `onPayRun` with no
+ * a ValidationError too when the amounts differ and the app passed `onPayRun` with no
  * `onPayRunChanged`. It is an async function, because it awaits the app's
  * hooks: `await recordPayRun(input)`.
  *
@@ -1285,7 +1292,7 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
     payrollFile = toPayrollFile(file);
   }
   catch (error) {
-    return refused(file.name, messageOf(error));
+    return refused(file.name, reasonOf(error));
   }
 
   const provider = recognizerOf(payrollFile, providers);
@@ -1302,7 +1309,7 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
     read = provider.read(payrollFile);
   }
   catch (error) {
-    return refused(file.name, messageOf(error), provider.vendor);
+    return refused(file.name, reasonOf(error), provider.vendor);
   }
 
   if (read.payRuns.length === 0) {
@@ -1323,7 +1330,7 @@ async function importFile(file: DroppedFile): Promise<FileReport> {
     stored = await storeFile(file, provider.vendor, read);
   }
   catch (error) {
-    return refused(file.name, messageOf(error), provider.vendor, read.report);
+    return refused(file.name, reasonOf(error), provider.vendor, read.report);
   }
 
   return {

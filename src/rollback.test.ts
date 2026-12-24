@@ -1,6 +1,6 @@
 /** @test tx=false */
 
-import { test, equal, db } from "@elements/app";
+import { ValidationError, test, equal, db } from "@elements/app";
 import { configure } from "./configure";
 import { PayRun } from "./models";
 import { importFiles } from "./services";
@@ -65,7 +65,7 @@ test("payroll rollback", () => {
       providers: [acme],
       onPayRun: (payRun: PayRun) => {
         if (payRun.paidOn === "2032-06-30") {
-          throw new Error("The ledger has no Wages account.");
+          throw new ValidationError("The ledger has no Wages account.");
         }
       },
     });
@@ -95,7 +95,7 @@ test("payroll rollback", () => {
     configure({}, {
       providers: [acme],
       onPayRunChanged: () => {
-        throw new Error("The ledger's period is closed.");
+        throw new ValidationError("The ledger's period is closed.");
       },
     });
 
@@ -108,6 +108,63 @@ test("payroll rollback", () => {
     equal(corrected.changedCount, 0);
     equal(storedTotals(), [700000]);
     equal(storedFiles(), ["rollback-july.csv"]);
+
+    cleanUp();
+  });
+
+  test("an error that is not a ValidationError is thrown on, no word of it is in a report, and the file is rolled back", async () => {
+    cleanUp();
+
+    /* What a database or a hook's own code says when it fails: text no browser should see. */
+    const secret = 'duplicate key value violates unique constraint "ledgerEntriesKey" (password=hunter2)';
+
+    configure({}, {
+      providers: [acme],
+      onPayRun: (payRun: PayRun) => {
+        if (payRun.paidOn === "2032-06-30") {
+          throw new Error(secret);
+        }
+      },
+    });
+
+    let thrown = "";
+    let report = "";
+
+    try {
+      report = JSON.stringify(await importFiles([acmeFile("rollback-june.csv", [JUNE_15, JUNE_30])]));
+    }
+    catch (error) {
+      thrown = (error as Error).message;
+    }
+
+    equal(report, "");
+    equal(thrown, secret);
+    equal(storedTotals(), []);
+    equal(storedFiles(), []);
+
+    /* The same from a provider's reader: its own error is thrown on, and a ValidationError is the file's reason. */
+    configure({}, {
+      providers: [{
+        vendor: "broken",
+        recognizes: () => true,
+        read: () => {
+          throw new TypeError(secret);
+        },
+      }],
+    });
+
+    thrown = "";
+    report = "";
+
+    try {
+      report = JSON.stringify(await importFiles([acmeFile("rollback-broken.csv", [JUNE_15])]));
+    }
+    catch (error) {
+      thrown = (error as Error).message;
+    }
+
+    equal([report, thrown], ["", secret]);
+    equal(storedFiles(), []);
 
     cleanUp();
   });

@@ -158,8 +158,8 @@ hooks.
 A provider package exports one `PayrollProvider`:
 `{ vendor: string, recognizes(file: PayrollFile): boolean, read(file: PayrollFile): PayrollReport }`.
 A `PayrollFile` is `{ name, bytes, workbook?, text? }` and a `PayrollReport`
-is `{ report: string, payRuns: PayRunInput[] }`. `read` throws an `Error`
-with the reason.
+is `{ report: string, payRuns: PayRunInput[] }`. `read` throws a
+`ValidationError` with the reason.
 
 A `PayRunInput` with every required member. `vendorId`, `label`,
 `periodStartsOn` and `periodEndsOn` can be added. Each map of `details` has
@@ -218,8 +218,9 @@ export async function recordDecemberPayRun(): Promise<void> {
 ## Hooks
 
 The package awaits each hook, in the `db.tx()` of the write it reports, so a
-throw undoes the write. A throw during an import refuses the file with the
-error's message.
+throw undoes the write. A `ValidationError` thrown during an import refuses
+the file with its message, which the person who dropped the file reads. Any
+other error ends the import and is thrown on, and no word of it is shown.
 
 | Hook | Type | Called |
 |---|---|---|

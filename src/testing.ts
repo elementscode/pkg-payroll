@@ -1,3 +1,4 @@
+import { ValidationError } from "@elements/app";
 import { DroppedFile, PayrollFile, PayrollProvider, PayrollReport, WithdrawalKind } from "./models";
 import { readCsv } from "./xlsx";
 
@@ -18,7 +19,7 @@ export const acme: PayrollProvider = {
   read(file: PayrollFile): PayrollReport {
     const payRuns = readCsv(file.text ?? "").slice(1).map((row) => {
       if (row.length !== 5 && row.length !== 6) {
-        throw new Error("A line of the Acme file does not have five fields.");
+        throw new ValidationError("A line of the Acme file does not have five fields.");
       }
 
       const [paidOn, gross, employeeTaxes, employerTaxes, netPay, vendorId] = row;

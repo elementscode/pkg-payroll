@@ -38,8 +38,10 @@ export interface PayrollProvider {
   recognizes(file: PayrollFile): boolean;
 
   /**
-   * The report the file is and the pay runs in it. It throws an Error with
-   * the reason when the file is this provider's but cannot be read.
+   * The report the file is and the pay runs in it. It throws a
+   * ValidationError with the reason when the file is this provider's but
+   * cannot be read. `importFiles` shows that reason to the person, and
+   * throws any other error on without showing a word of it.
    */
   read(file: PayrollFile): PayrollReport;
 }
