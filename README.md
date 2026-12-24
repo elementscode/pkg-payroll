@@ -26,19 +26,32 @@ No key must be set. Configuration has the one key, which has a default.
 ### Setup
 
 ```ts setup/packages.ts
+import * as auth from "@elements/auth";
 import * as payroll from "@elements/payroll";
+import { PayrollAction } from "@elements/payroll/models";
 import { provider as adp } from "@elements/payroll-adp";
 
 payroll.configure({}, {
   providers: [adp],
-  authorize: () => true,
+  authorize: (action) => {
+    switch (action) {
+      case PayrollAction.Read:
+      case PayrollAction.Import:
+        auth.requireRoles(["finance"]);
+
+        return true;
+
+      default:
+        return false;
+    }
+  },
 });
 ```
 
 `providers` and `authorize` are required. A dropped file goes to the first
-provider that recognizes it. This `authorize` lets every visitor open the
-page and import a file. An app with `@elements/auth` writes
-`authorize: () => auth.currentUser() !== undefined`.
+provider that recognizes it. This `authorize` needs `@elements/auth`. It
+allows each action to a signed-in user who holds the `finance` role, and
+`auth.requireRoles` reads the user's roles from the database on every call.
 
 ### Routes
 
@@ -208,7 +221,7 @@ error's message.
 | Hook | Type | Called |
 |---|---|---|
 | `providers` | `PayrollProvider[]` | Not a function: the list of provider readers. |
-| `authorize` | `(action: PayrollAction) => boolean \| Promise<boolean>` | By the page's `load` and by the `@rpc` function. Only `true` allows the action. With no hook both throw `ForbiddenError`. |
+| `authorize` | `(action: PayrollAction) => boolean \| Promise<boolean>` | By the page's `load` and by the `@rpc` function. Only `true` allows the action. With no hook both throw `ForbiddenError`. With nobody signed in both throw `ForbiddenError` and the hook is not called. |
 | `onPayRun` | `(payRun: PayRun) => void \| Promise<void>` | Once for each pay run ever stored. |
 | `onPayRunChanged` | `(payRun: PayRun, previous: PayRun) => void \| Promise<void>` | When a file, or `recordPayRun`, gives a stored pay run other amounts. The row keeps its `id`. |
 | `onMatched` | `(payRun: PayRun, debit: Debit) => void \| Promise<void>` | When a pay run is matched, once for each bank debit of the match. |
