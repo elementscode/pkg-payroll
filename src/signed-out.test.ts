@@ -1,4 +1,4 @@
-import { File, ForbiddenError, Request, Response, test, equal, session } from "@elements/app";
+import { File, AuthError, Request, Response, test, equal, session } from "@elements/app";
 import { configure } from "./configure";
 import load from "./pages/payroll";
 import * as rpc from "./rpc";
@@ -8,12 +8,12 @@ import { acme, acmeFile } from "./testing";
 /* A pay run dated in 2039, which no other test file uses. */
 const MARCH_14 = "2039-03-14,800000,150000,50000,500000";
 
-/** Whether the call throws a ForbiddenError. */
-async function forbidden(call: () => unknown): Promise<boolean> {
+/** Whether the call throws an AuthError, the error a missing sign-in gives. */
+async function needsSignIn(call: () => unknown): Promise<boolean> {
   try {
     await call();
   } catch (error) {
-    return error instanceof ForbiddenError;
+    return error instanceof AuthError;
   }
 
   return false;
@@ -57,7 +57,7 @@ test("nobody signed in", () => {
     equal(Object.keys(calls).sort(), Object.keys(rpc).sort());
 
     for (const [name, call] of [...Object.entries(pages), ...Object.entries(calls)]) {
-      equal([name, await forbidden(call)], [name, true]);
+      equal([name, await needsSignIn(call)], [name, true]);
     }
 
     equal(asked, 0);
@@ -68,6 +68,6 @@ test("nobody signed in", () => {
     configure({}, { providers: [acme], authorize: () => true });
     session.login("00000000-0000-4000-8000-0000000000aa");
 
-    equal(await forbidden(() => load({ query: {} } as Request, {} as Response)), false);
+    equal(await needsSignIn(() => load({ query: {} } as Request, {} as Response)), false);
   });
 });

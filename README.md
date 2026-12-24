@@ -224,7 +224,7 @@ error's message.
 | Hook | Type | Called |
 |---|---|---|
 | `providers` | `PayrollProvider[]` | Not a function: the list of provider readers. |
-| `authorize` | `(action: PayrollAction) => boolean \| Promise<boolean>` | By the page's `load` and by the `@rpc` function. Only `true` allows the action. With no hook both throw `ForbiddenError`. With nobody signed in both throw `ForbiddenError` and the hook is not called. |
+| `authorize` | `(action: PayrollAction) => boolean \| Promise<boolean>` | By the page's `load` and by the `@rpc` function. Only `true` allows the action. With no hook both throw `ForbiddenError`. With nobody signed in both throw `AuthError` (401) and the hook is not called. |
 | `onPayRun` | `(payRun: PayRun) => void \| Promise<void>` | Once for each pay run ever stored. |
 | `onPayRunChanged` | `(payRun: PayRun, previous: PayRun) => void \| Promise<void>` | When a file, or `recordPayRun`, gives a stored pay run other amounts. The row keeps its `id`. |
 | `onMatched` | `(payRun: PayRun, debit: Debit) => void \| Promise<void>` | When a pay run is matched, once for each bank debit of the match. |
