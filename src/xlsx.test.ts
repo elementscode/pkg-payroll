@@ -54,15 +54,20 @@ test("xlsx", () => {
     const runs = sheetNamed(workbook, "Runs")!;
 
     equal(runs.rows.length, 3);
-    equal(runs.rows[0][1], text("Gross <pay> & \"tips\""));
-    equal(runs.rows[1], []);
-    equal(runs.rows[2], [day("2031-03-14"), number(1250.5), null, text("after an empty cell")]);
-    equal(cellCents(runs.rows[2][1]), 125050);
+    equal(runs.rows[0]![1], text("Gross <pay> & \"tips\""));
+
+    /* The file leaves the empty row 2 out, so the sheet has no row at that place. */
+    equal([runs.rows[1], Object.keys(runs.rows)], [undefined, ["0", "2"]]);
+
+    /* The cell the file leaves out is not in the row: it reads as undefined, and as an empty cell. */
+    equal(Array.from(runs.rows[2]!, (cell) => cell ?? "left out"), [day("2031-03-14"), number(1250.5), "left out", text("after an empty cell")]);
+    equal([cellText(runs.rows[2]![2]), cellCents(runs.rows[2]![2])], ["", 0]);
+    equal(cellCents(runs.rows[2]![1]), 125050);
 
     const people = sheetNamed(workbook, "People")!;
 
     equal(people.rows[1], [text("Ada Example"), day("1999-12-31")]);
-    equal(cellText(people.rows[1][1]), "1999-12-31");
+    equal(cellText(people.rows[1]![1]), "1999-12-31");
   });
 
   test("serial dates follow Excel's 1900 calendar, with its day 60", () => {
@@ -163,7 +168,11 @@ test("xlsx", () => {
   test("a sheet refuses a row or a cell past the end of a sheet, before it pushes empty rows for it", () => {
     const context = { sharedStrings: [], dateStyles: [], date1904: false };
 
-    equal(readSheet('<row r="2"><c r="B2"><v>7</v></c></row>', context), [[], [null, number(7)]]);
+    const sparse = readSheet('<row r="2"><c r="B2"><v>7</v></c></row>', context);
+
+    /* Row 1 and cell A2 are left out of the file, and are not in the arrays. */
+    equal([sparse.length, Object.keys(sparse), Object.keys(sparse[1]!)], [2, ["1"], ["1"]]);
+    equal([sparse[0], sparse[1]![0], sparse[1]![1]], [undefined, undefined, number(7)]);
 
     equal(
       refusal(() => readSheet('<row r="1048577"><c r="A1048577"><v>7</v></c></row>', context).length),

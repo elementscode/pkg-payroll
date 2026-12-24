@@ -152,7 +152,7 @@ hooks.
 | `findDebit(id): Debit`, `findDebitByExternalId(externalId): Debit` | The bank debit with payroll's id, or with the app's id. | the caller authorizes |
 | `payrollData(report?, year?): PayrollData` | The data of the payroll page. | the caller authorizes |
 | `fileWords(file)`, `debitWords(match)` | The text the import report writes for a file and for a pay run's bank debits. | reads no data |
-| `readWorkbook(bytes): Workbook`, `writeWorkbook(sheets): Uint8Array`, `readCsv(text): string[][]` | Read and write an `.xlsx` file, and read CSV text. | reads no data |
+| `readWorkbook(bytes): Workbook`, `writeWorkbook(sheets): Uint8Array`, `readCsv(text): string[][]` | Read and write an `.xlsx` file, and read CSV text. A `Workbook` is `{ sheets }` and a sheet is `{ name, rows }`: `rows[0]` is row 1 and a row's `[0]` is column A. A row or a cell the file leaves out is `undefined` at its place, so a loop visits the rows a sheet has with `rows.forEach`. | reads no data |
 | `sheetNamed`, `cellText`, `cellNumber`, `cellCents`, `cellDay`, `serialToDay`, `dayToSerial`, `SheetTable` | Helpers for a provider that reads cells. `cellCents` reads an amount written with a `.` before the cents: `1,234.56`, `1234.5`, `$12`, and `-12.34` or `(1,234.56)` for a negative amount. A comma stands between groups of three digits and an empty cell is 0. It throws on any other text, such as `1.234,56`, and on a number cell that holds a part of a cent. | reads no data |
 
 A provider package exports one `PayrollProvider`:

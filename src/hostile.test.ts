@@ -3,7 +3,7 @@ import { configure } from "./configure";
 import { Debit } from "./models";
 import { MAX_FILE_NAME_LENGTH, MAX_MATCH_STEPS, debitsPaying, fileNameOf, findPayRun, importFiles, recordPayRun } from "./services";
 import { acme, acmeFile } from "./testing";
-import { MAX_CELLS, MAX_FILE_BYTES, MAX_UNZIPPED_BYTES, readSheet, readWorkbook, tokens } from "./xlsx";
+import { MAX_CELLS, MAX_FILE_BYTES, MAX_UNZIPPED_BYTES, SheetContext, SheetTable, readSheet, readWorkbook, tokens } from "./xlsx";
 import { zip } from "./xlsx-writer";
 
 /*
@@ -186,7 +186,7 @@ test("hostile input", () => {
       [{ name: "xl/styles.xml", text: styles }],
     ));
 
-    equal(workbook.sheets[0].rows[0].map((cell) => cell?.type), ["number", "number", "date", "number"]);
+    equal(workbook.sheets[0].rows[0]!.map((cell) => cell?.type), ["number", "number", "date", "number"]);
   });
 
   test("a character reference past the last code point is kept as text", () => {
@@ -198,26 +198,55 @@ test("hostile input", () => {
     );
   });
 
-  test("a few characters that name the last row or the last column of a sheet store no empty rows or cells", () => {
-    const context = { sharedStrings: [], dateStyles: [], date1904: false };
+  test("a few characters that name the last row or the last column of a sheet store one row or one cell, and nothing for the ones left out", () => {
+    const context: SheetContext = { sharedStrings: [], dateStyles: [], date1904: false };
 
-    equal(
-      refusal(() => readSheet('<row r="1048576"/>', context)),
-      "The file is not an .xlsx file: a sheet has a row numbered 1048576.",
-    );
+    /* The last row of a sheet, in 20 characters: one row is stored, at its own place. */
+    const lastRow = readSheet('<row r="1048576"/>', context);
 
-    equal(
-      refusal(() => readSheet('<row r="1048576"><c r="A1048576"><v>7</v></c></row>', context)),
-      "The file is not an .xlsx file: a sheet has a row numbered 1048576.",
-    );
+    equal([lastRow.length, Object.keys(lastRow)], [1048576, ["1048575"]]);
 
-    equal(
-      refusal(() => readSheet('<row r="1"><c r="XFD1"><v>7</v></c></row>', context)),
-      "The file is not an .xlsx file: a sheet has a cell named XFD1.",
-    );
+    const lastRowCell = readSheet('<row r="1048576"><c r="A1048576"><v>7</v></c></row>', context);
 
-    /* A sheet that has the characters for its rows is read: row 30 after 29 rows the file leaves out. */
-    equal(readSheet(`<row r="30"><c r="C30"><v>7</v></c></row>${" ".repeat(40)}`, context).length, 30);
+    equal([Object.keys(lastRowCell), lastRowCell[1048575]], [["1048575"], [{ type: "number", value: 7 }]]);
+
+    /* The last column: one cell is stored, at its own place. */
+    const lastColumn = readSheet('<row r="1"><c r="XFD1"><v>7</v></c></row>', context);
+
+    equal([lastColumn[0]!.length, Object.keys(lastColumn[0]!)], [16384, ["16383"]]);
+
+    /* Of the five rows and cells stored, three were far past the end: each counted as itself and 1,024 places left out before it. */
+    equal(MAX_CELLS - context.cellsLeft!, 3 * 1025 + 2);
+
+    /* 20,000 sheets of the last row, each read on its own: 20,000 rows are held, not 20,000 times 1,048,576. */
+    let held = 0;
+
+    for (let at = 0; at < 20_000; at++) {
+      held += Object.keys(readSheet('<row r="1048576"/>', { sharedStrings: [], dateStyles: [], date1904: false })).length;
+    }
+
+    equal(held, 20_000);
+  });
+
+  test("a sheet whose only cell is at row 100,000 is read, by the reader and by a table of its headings", () => {
+    const sheet = sheetXml('<row r="99999"><c r="A99999" t="str"><v>Net pay</v></c><c r="ZZ99999" t="str"><v>Note</v></c></row><row r="100000"><c r="A100000"><v>1250.5</v></c></row>');
+
+    const workbook = readWorkbook(workbookOf(
+      [{ name: "Runs", target: "worksheets/sheet1.xml" }],
+      [{ name: "xl/worksheets/sheet1.xml", text: sheet }],
+    ));
+
+    const rows = workbook.sheets[0].rows;
+
+    equal([rows.length, Object.keys(rows)], [100000, ["99998", "99999"]]);
+    equal(rows[99999], [{ type: "number", value: 1250.5 }]);
+    equal(rows[5], undefined);
+
+    /* A provider reads the sheet by its headings: the table has the one row under them. */
+    const table = new SheetTable(workbook.sheets[0], "The runs sheet", 99998);
+
+    equal(table.rows.map((row) => [row.number, table.cents(row, "Net pay"), table.text(row, "Note")]), [[100000, 125050, ""]]);
+    equal(SheetTable.find(workbook.sheets[0], "The runs sheet", ["Net pay"]), undefined);
   });
 
   test("the sheets of one workbook store at most 5,000,000 rows and cells together", () => {
@@ -230,6 +259,12 @@ test("hostile input", () => {
 
     /* The second sheet needs a row and two cells, and two are left. */
     equal(refusal(() => readSheet(sheet, context)), "The file is not read: its sheets have more than 5,000,000 rows and cells.");
+
+    /* A row or a cell far past the end counts as itself and 1,024 places, so 5,000 of them are past the 5,000,000. */
+    const far = Array.from({ length: 5_000 }, (unused, at) => `<row r="${(at + 1) * 200}"><c r="XFD${(at + 1) * 200}"><v>1</v></c></row>`).join("");
+
+    equal(readSheet(far.slice(0, far.indexOf('<row r="400000"')), { sharedStrings: [], dateStyles: [], date1904: false }).length, 399800);
+    equal(refusal(() => readSheet(far, { sharedStrings: [], dateStyles: [], date1904: false })), "The file is not read: its sheets have more than 5,000,000 rows and cells.");
   });
 
   test("a name in the archive is never a path: files named like paths, twice, and 5,000 files more are only names", () => {

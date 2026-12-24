@@ -46,12 +46,18 @@ export type Cell =
 
 /**
  * A sheet as rows of cells. rows[0] is row 1 of the sheet and a row's [0] is
- * column A. A row the file leaves out is an empty array, and a cell it leaves
- * out is null, so a row number and a column letter always find the same cell.
+ * column A, so a row number and a column letter always find the same cell.
+ * The rows are stored sparsely. A row the file leaves out is not in the
+ * array: `rows[n]` is undefined for it, and `rows.length` is the number of
+ * the sheet's last row. A cell the file leaves out is not in its row:
+ * `row[n]` is undefined for it. `cellText`, `cellNumber`, `cellCents` and
+ * `cellDay` read an undefined cell as an empty one. A loop over a sheet
+ * visits the rows it has with `rows.forEach` or `Object.keys(rows)`, never
+ * by counting to `rows.length`.
  */
 export interface Sheet {
   name: string;
-  rows: Cell[][];
+  rows: (Cell[] | undefined)[];
 }
 
 /** The sheets of an .xlsx file, in the order of the workbook's tabs. */
@@ -254,10 +260,12 @@ export class SheetTable {
   get rows(): SheetRow[] {
     const rows: SheetRow[] = [];
 
-    for (let index = this.headerRow + 1; index < this.sheet.rows.length; index++) {
+    /* The keys of the array are the places of the rows the sheet has, in order, so a row left out costs nothing. */
+    for (const key of Object.keys(this.sheet.rows)) {
+      const index = Number(key);
       const cells = this.sheet.rows[index];
 
-      if (cells.some((cell) => cell !== null)) {
+      if (index > this.headerRow && cells && cells.some((cell) => cell !== null)) {
         rows.push({ number: index + 1, cells });
       }
     }
@@ -739,6 +747,13 @@ function columnIndex(reference: string): number {
   return column - 1;
 }
 
+/*
+ * The most places left out before a row or a cell that are counted with it:
+ * 1,024. An array may keep room for a gap shorter than this, so the room is
+ * counted. A longer gap is kept as no room at all.
+ */
+const MAX_GAP = 1024;
+
 /* The most rows and columns the .xlsx format gives a sheet: row 1,048,576 and column XFD. */
 const MAX_ROWS = 1048576;
 const MAX_COLUMNS = 16384;
@@ -793,22 +808,26 @@ function toCell(type: string, style: number, text: string, context: SheetContext
 
 /*
  * One worksheet's XML as rows of typed cells. It throws when a row's number
- * or a cell's column is past the end of a sheet, before any empty row or
- * cell is pushed for it. It is exported for this package's tests.
+ * or a cell's column is past the end of a sheet. It is exported for this
+ * package's tests.
  *
- * Every row and cell it stores is counted, the empty ones it stores for
- * rows and cells the file leaves out too, and the count is checked before
- * they are stored. A sheet stores at most one row or cell for each character
- * of its XML, so a few characters that name the last row or the last column
- * of a sheet are refused. The sheets of one workbook together store at most
- * MAX_CELLS.
+ * The rows are stored sparsely: a row is put at its own place in the array,
+ * and a cell at its own place in its row, and nothing is stored for the
+ * rows and cells the file leaves out. So a sheet whose one cell is at row
+ * 100,000 is read and holds one row, and a few characters that name the
+ * last row or the last column of a sheet store one row or one cell.
+ *
+ * What is counted is what the XML has: one for each row element and one
+ * for each cell element that is stored, and with it the places left out
+ * just before it, up to MAX_GAP of them, because an array may keep room for
+ * a short gap. The count is checked before anything is stored, and the
+ * sheets of one workbook together count at most MAX_CELLS.
  */
-export function readSheet(xml: string, context: SheetContext): Cell[][] {
-  const rows: Cell[][] = [];
+export function readSheet(xml: string, context: SheetContext): (Cell[] | undefined)[] {
+  const rows: (Cell[] | undefined)[] = [];
   let row: Cell[] = [];
   let rowNumber = 0;
   let column = -1;
-  let cellName: string | undefined;
   let type = "";
   let style = 0;
   let text = "";
@@ -817,60 +836,52 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
   /* v holds a cell's value and t the text of an inline string. */
   let inValue = false;
 
-  /* How many more rows and cells this sheet may store: one for each character of its XML. */
-  let sheetLeft = xml.length;
-
-  /* Counts rows or cells about to be stored. `refusal` is thrown when the sheet has too few characters for them. */
-  function take(count: number, refusal: string): void {
+  /* Counts one row or cell about to be stored `gap` places past the end of its array, and throws when the workbook has no more left. */
+  function take(gap: number): void {
+    const count = 1 + Math.min(Math.max(gap, 0), MAX_GAP);
     const totalLeft = context.cellsLeft ?? MAX_CELLS;
 
     if (count > totalLeft) {
       throw new ValidationError(TOO_MANY_CELLS);
     }
 
-    if (count > sheetLeft) {
-      throw new ValidationError(refusal);
+    context.cellsLeft = totalLeft - count;
+  }
+
+  /* Puts the open row at its own place. The rows the file leaves out before it stay out of the array. */
+  function storeRow(): void {
+    if (rowNumber < 1) {
+      return;
     }
 
-    sheetLeft -= count;
-    context.cellsLeft = totalLeft - count;
+    take(rowNumber - 1 - rows.length);
+    rows[rowNumber - 1] = row;
   }
 
   for (const token of tokens(xml)) {
     if (token.kind === "open") {
       if (token.name === "row") {
         const r = Number(attribute(token.attributes, "r") ?? rowNumber + 1);
-        const refusal = `The file is not an .xlsx file: a sheet has a row numbered ${attribute(token.attributes, "r")}.`;
 
-        /* Each row before this one is pushed as an empty row, so the number is checked first. */
+        /* A row's number is its place in the array, so it is checked first. */
         if (!Number.isInteger(r) || r <= rowNumber || r > MAX_ROWS) {
-          throw new ValidationError(refusal);
+          throw new ValidationError(`The file is not an .xlsx file: a sheet has a row numbered ${attribute(token.attributes, "r")}.`);
         }
 
         rowNumber = r;
         row = [];
         column = -1;
 
-        if (rows.length < rowNumber - 1) {
-          take(rowNumber - 1 - rows.length, refusal);
-        }
-
-        while (rows.length < rowNumber - 1) {
-          rows.push([]);
-        }
-
         if (token.selfClosing) {
-          take(1, refusal);
-          rows.push(row);
+          storeRow();
         }
       }
       else if (token.name === "c") {
         const reference = attribute(token.attributes, "r");
 
         column = reference ? columnIndex(reference) : column + 1;
-        cellName = reference;
 
-        /* Each cell before this one is pushed as an empty cell, so the column is checked first. */
+        /* A cell's column is its place in the row, so it is checked first. */
         if (column < 0 || column >= MAX_COLUMNS) {
           throw new ValidationError(`The file is not an .xlsx file: a sheet has a cell named ${reference}.`);
         }
@@ -886,8 +897,7 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
     }
     else if (token.kind === "close") {
       if (token.name === "row") {
-        take(1, `The file is not an .xlsx file: a sheet has a row numbered ${rowNumber}.`);
-        rows.push(row);
+        storeRow();
       }
       else if (token.name === "c") {
         /* A "</c>" with no cell before it names no column. */
@@ -895,14 +905,8 @@ export function readSheet(xml: string, context: SheetContext): Cell[][] {
           continue;
         }
 
-        if (row.length <= column) {
-          take(column + 1 - row.length, `The file is not an .xlsx file: a sheet has a cell named ${cellName}.`);
-        }
-
-        while (row.length < column) {
-          row.push(null);
-        }
-
+        /* The cell is put at its own place. The cells the file leaves out before it stay out of the row. */
+        take(column - row.length);
         row[column] = toCell(type, style, text, context);
         inCell = false;
       }
@@ -984,7 +988,7 @@ export function readWorkbook(bytes: Uint8Array): Workbook {
    * A part is unzipped and read once. Sheets that name the same part share
    * its rows, so a workbook that lists one part many times costs one read.
    */
-  const parts = new Map<string, Cell[][]>();
+  const parts = new Map<string, (Cell[] | undefined)[]>();
 
   return {
     sheets: listed.map((sheet) => {
