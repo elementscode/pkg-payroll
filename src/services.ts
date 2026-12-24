@@ -1009,19 +1009,46 @@ interface StoredFile {
 }
 
 /*
+ * The text the pay runs of a file are ordered by when they are stored: the
+ * columns of the unique index of payroll.payRuns the run is found by. A run
+ * the vendor gives an id has its vendor and that id. A run with none has its
+ * vendor, pay day and label.
+ */
+function storeKeyOf(input: PayRunInput): string {
+  if (input.vendorId) {
+    return JSON.stringify([input.vendor, input.vendorId, "", ""]);
+  }
+
+  return JSON.stringify([input.vendor, "", input.paidOn, input.label || ""]);
+}
+
+/*
  * Stores one file and its pay runs in one transaction. The file's row is
  * written first, so each new run names it. A throw from the app's onPayRun
  * or onPayRunChanged hook rolls back the file and every run of it.
+ *
+ * The runs are stored in the order of their keys, not of the file's lines.
+ * Storing a run locks it until the transaction ends, so two files with the
+ * same runs in different orders, stored at the same time in the order of
+ * their lines, would each wait for a run the other holds. The ids are
+ * returned in the order of the file's lines.
  */
 async function storeFile(file: DroppedFile, vendor: string, read: PayrollReport): Promise<StoredFile> {
   return await db.tx(async () => {
     const stored: StoredFile = { added: [], changed: [], skipped: [] };
     const fileId = fileIdOf(file, vendor, read.report);
     const written = new Set<string>();
+    const results: Recorded[] = [];
 
-    for (const input of read.payRuns) {
-      const recorded = await storePayRun(input, fileId, written);
+    const order = read.payRuns
+      .map((input, at) => ({ at, key: storeKeyOf(input) }))
+      .toSorted((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.at - b.at));
 
+    for (const { at } of order) {
+      results[at] = await storePayRun(read.payRuns[at], fileId, written);
+    }
+
+    for (const recorded of results) {
       if (recorded.isNew) {
         stored.added.push(recorded.payRun.id);
       }
