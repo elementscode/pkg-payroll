@@ -647,13 +647,38 @@ export function unmatched(): Unmatched {
     where r.status = ${PayRunStatus.Waiting}
   `.all();
 
+  /*
+   * The debits near each pay run, found by id in two maps. The pairs are
+   * walked once and each debit is looked up once, so the work is the number
+   * of pairs, not pay runs times debits. The debits of one pay run are put
+   * in the order of `debits`.
+   */
+  const debitById = new Map(debits.map((debit, at): [string, { debit: Debit; at: number }] => [debit.id, { debit, at }]));
+  const nearbyOf = new Map<string, { debit: Debit; at: number }[]>();
+
+  for (const pair of pairs) {
+    const found = debitById.get(pair.debitId);
+
+    if (!found) {
+      continue;
+    }
+
+    const list = nearbyOf.get(pair.payRunId);
+
+    if (list) {
+      list.push(found);
+    }
+    else {
+      nearbyOf.set(pair.payRunId, [found]);
+    }
+  }
+
   const near = new Set<string>();
   const payRunsWithoutDebit: PayRun[] = [];
   const amountDifferences: AmountDifference[] = [];
 
   for (const payRun of waiting) {
-    const ids = new Set(pairs.filter((pair) => pair.payRunId === payRun.id).map((pair) => pair.debitId));
-    const nearby = debits.filter((debit) => ids.has(debit.id));
+    const nearby = (nearbyOf.get(payRun.id) ?? []).toSorted((a, b) => a.at - b.at).map((each) => each.debit);
 
     if (nearby.length === 0) {
       payRunsWithoutDebit.push(payRun);
@@ -1216,13 +1241,28 @@ function matchesOf(payRunIds: string[]): PayRunMatch[] {
       id
   `.all();
 
+  /* Each pay run and its debits are found by id in a map, so the work is the number of rows read. */
+  const payRunById = new Map(payRuns.map((payRun): [string, PayRun] => [payRun.id, payRun]));
+  const debitsOfRun = new Map<string, Debit[]>();
+
+  for (const debit of debits) {
+    const list = debitsOfRun.get(debit.payRunId!);
+
+    if (list) {
+      list.push(debit);
+    }
+    else {
+      debitsOfRun.set(debit.payRunId!, [debit]);
+    }
+  }
+
   return payRunIds.map((id) => {
-    const payRun = payRuns.find((each) => each.id === id)!;
+    const payRun = payRunById.get(id)!;
 
     return {
       payRun,
       matched: payRun.status !== PayRunStatus.Waiting,
-      debits: debits.filter((debit) => debit.payRunId === id),
+      debits: debitsOfRun.get(id) ?? [],
     };
   });
 }
