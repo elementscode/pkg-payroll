@@ -1,7 +1,7 @@
 {
   name: "@elements/payroll",
-  description: "Payroll records of salaries, wages and taxes: pay runs read from the files a payroll provider exports, each matched to the debits that paid it, on one page with a drop area.",
-  keywords: ["paychecks", "employees", "gross pay", "net pay", "payday", "compensation", "benefits", "deductions"],
+  description: "Pay runs imported from a payroll provider such as ADP or Gusto: reads the files the provider exports, stores the wages, taxes and deductions of each pay run, and matches it to the bank debits that paid it.",
+  keywords: ["payroll import", "payroll export", "payroll records", "gross pay", "net pay", "payroll taxes", "bank matching"],
   version: "0.1.0",
 
   package: {

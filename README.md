@@ -1,8 +1,9 @@
 # @elements/payroll
 
-Payroll for an Elements app. A person drops the files downloaded from a
-payroll provider on one drop area. Payroll reads each file, stores its pay
-runs, and matches each pay run to the bank debits that paid it.
+Pay runs imported from a payroll provider, for an Elements app. A person
+drops the files downloaded from the provider on one drop area. The package
+reads each file, stores its pay runs, and matches each pay run to the bank
+debits that paid it.
 
 Payroll reads `.xlsx` files itself with Node's `zlib`. A provider package,
 such as `@elements/payroll-adp` or `@elements/payroll-gusto`, exports a
