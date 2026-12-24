@@ -22,8 +22,8 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
 
 /**
  * The payroll page: the one drop area with what the last drop did, the pay
- * runs of one year with totals, a select of the years when more than one has
- * a pay run, and the unmatched lists. `data` is what the page's `load`
+ * runs of one year with totals, a select of the years with its button beside
+ * it when more than one has a pay run, and the unmatched lists. `data` is what the page's `load`
  * returns. A drop replaces it with what `importDropped` returns. `links`
  * is the app's link for each pay run. The year select is a query on the
  * page the browser is on.
@@ -50,7 +50,7 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
 
     <TableFrame
       title="Pay runs by year"
-      description={state.data.year ? String(state.data.year.year) : ""}
+      description={state.data.year && state.data.years.length <= 1 ? String(state.data.year.year) : ""}
       total={state.data.year ? undefined : 0}
       emptyTitle="No pay run is imported yet."
     >
@@ -61,7 +61,7 @@ function yearOptions(years: number[]): { value: string; label: string }[] {
           options={yearOptions(state.data.years)}
           aria-label="Year"
         />
-        <Button slot="actions" type="submit">Show</Button>
+        <Button type="submit">Show</Button>
       </ToolbarForm>
 
       <PayRunTable

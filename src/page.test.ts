@@ -75,7 +75,7 @@ test("payroll page", () => {
     const plain = new Payroll({ data, links: { payRun: null } }).toHtml();
     const linked = new Payroll({ data, links: { payRun: (id: string) => `/t-entry/${id}` } }).toHtml();
 
-    equal(plain.includes("2035-03-14"), true);
+    equal(plain.includes("Mar 14, 2035"), true);
     equal(plain.includes("href="), false);
     equal(linked.includes(`href='/t-entry/${data.year!.payRuns[0].id}'`), true);
   });
@@ -134,12 +134,12 @@ test("payroll page", () => {
 
     const second = await importFiles([acmeFile("march-corrected.csv", [MARCH_14_CORRECTED, MARCH_31])]);
 
-    equal(fileWords(first.files[0]), ": acme Acme Register. 2 pay runs added, 0 skipped as already imported.");
+    equal(fileWords(first.files[0]), ": Acme Acme Register. 2 pay runs added, 0 skipped as already imported.");
     equal(fileWords(first.files[1]), ": refused. The file is not a payroll export this app reads. It reads exports from: acme.");
 
     equal(
       fileWords(second.files[0]),
-      ": acme Acme Register. 0 pay runs added, 1 changed to the file's amounts, 1 skipped as already imported.",
+      ": Acme Acme Register. 0 pay runs added, 1 changed to the file's amounts, 1 skipped as already imported.",
     );
   });
 

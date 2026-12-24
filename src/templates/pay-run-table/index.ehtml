@@ -1,8 +1,9 @@
 import "./style.css";
 import { Badge } from "@elements/ui/badge";
 import { Table, TableCell, TableHead } from "@elements/ui/table";
-import { PayRunStatus, PayRunSummary, PayRunYear, money } from "../../models";
+import { PayRunStatus, PayRunSummary, PayRunYear, dayName, money, vendorName } from "../../models";
 
+/* The state of a pay run's bank debit, under the heading "Bank debit". */
 function statusWords(payRun: PayRunSummary): string {
   if (payRun.status === PayRunStatus.Matched) {
     return "Matched";
@@ -12,7 +13,7 @@ function statusWords(payRun: PayRunSummary): string {
     return "Nothing to pay";
   }
 
-  return "Waiting for debit";
+  return "Waiting";
 }
 
 /* The app's link for a pay run, or null when the app has none. */
@@ -24,8 +25,8 @@ function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: st
  * The pay runs of one year as a table, newest first, with the year's totals
  * in the last row. A run with notes has them in a row of their own under
  * it. The four headings of two words may wrap onto a second line and the
- * cells are set close, so the ten columns fit a frame 1010px wide without
- * scrolling. In a narrower frame the amounts scroll sideways under the pay
+ * cells are set close, so the ten columns fit a frame 948px wide, the
+ * content of a 1270px window beside a side menu, without scrolling. In a narrower frame the amounts scroll sideways under the pay
  * dates, which stay in view. `link`
  * returns the app's link for the pay run with an id, or null. The pay date
  * of a pay run with a link is that link, and the pay date of a pay run with
@@ -55,10 +56,10 @@ function hrefOf(link: ((payRunId: string) => string | null) | null, payRunId: st
       <tbody e:for={payRun of year.payRuns}>
         <tr>
           <TableCell class="payroll-pay-run-date tabular">
-            <a e:if={hrefOf(link, payRun.id) !== null} class="link-action" href={hrefOf(link, payRun.id) ?? ""}>{payRun.paidOn}</a>
-            <span e:else>{payRun.paidOn}</span>
+            <a e:if={hrefOf(link, payRun.id) !== null} class="link-action" href={hrefOf(link, payRun.id) ?? ""}>{dayName(payRun.paidOn)}</a>
+            <span e:else>{dayName(payRun.paidOn)}</span>
           </TableCell>
-          <TableCell>{payRun.vendor}</TableCell>
+          <TableCell>{vendorName(payRun.vendor)}</TableCell>
           <TableCell align="end">{money(payRun.grossCents)}</TableCell>
           <TableCell align="end">{money(payRun.employeeTaxesCents)}</TableCell>
           <TableCell align="end">{money(payRun.deductionsCents)}</TableCell>

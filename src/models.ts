@@ -359,6 +359,28 @@ export function money(cents: number): string {
 }
 
 /**
+ * A vendor's stored name as a page writes it. A stored name is lower case,
+ * and a name of up to three letters is a set of initials: "adp" is "ADP",
+ * and "gusto" is "Gusto".
+ */
+export function vendorName(vendor: string): string {
+  if (vendor.length <= 3) {
+    return vendor.toUpperCase();
+  }
+
+  return vendor.charAt(0).toUpperCase() + vendor.slice(1);
+}
+
+const dayWords = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+
+/** A day such as "2026-12-15" as "Dec 15, 2026". Anything that is not a day is written as it is. */
+export function dayName(day: string): string {
+  const time = Date.parse(`${day}T00:00:00Z`);
+
+  return Number.isNaN(time) ? day : dayWords.format(time);
+}
+
+/**
  * What importing a file did, as the words the import report writes after
  * the file's name: the vendor and report with the counts of pay runs, or the
  * reason the file was refused.
@@ -368,7 +390,7 @@ export function fileWords(file: FileReport): string {
     return `: refused. ${file.reason}`;
   }
 
-  const source = `${file.vendor ?? ""} ${file.report ?? ""}`.trim();
+  const source = `${file.vendor ? vendorName(file.vendor) : ""} ${file.report ?? ""}`.trim();
   const counts = [`${file.added.length} pay runs added`];
 
   if (file.changed.length > 0) {

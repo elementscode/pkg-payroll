@@ -4,7 +4,7 @@
   /* Ten columns share one row, so the cells are set closer than a table's
      usual spacing. The Table reads the token. */
   .payroll-pay-run-table {
-    --item-padding-x: var(--space-2);
+    --item-padding-x: var(--space-1-5);
   }
 
   .payroll-pay-run-table th,
