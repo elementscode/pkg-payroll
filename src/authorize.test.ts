@@ -71,13 +71,17 @@ test("authorize", () => {
     equal(await forbidden(() => importDropped([])), true);
   });
 
-  test("a hook that refuses PayrollAction.Read refuses the payroll page and allows importDropped", async () => {
+  test("a hook that refuses PayrollAction.Read refuses the payroll page and importDropped, which returns the page's data, and no file is stored", async () => {
     session.login(SIGNED_IN);
 
     configure({}, { providers: [acme], authorize: refuse(PayrollAction.Read) });
 
     equal(await errorOf(() => load({} as Request, {} as Response)), "refused");
-    equal(await errorOf(() => importDropped([])), "");
+
+    /* With no file the function used to return every pay run of the year to a person who may only import. */
+    equal(await errorOf(() => importDropped([], 2037)), "refused");
+    equal(await errorOf(() => importDropped([droppedFile()], 2037)), "refused");
+    equal(listPayRuns().length, 0);
   });
 
   test("a hook that refuses PayrollAction.Import refuses importDropped and allows the payroll page", async () => {

@@ -266,7 +266,7 @@ credit a liability for the difference. It replaces the entry in
 
 | `PayrollAction` | Asked by |
 |---|---|
-| `Read` | `load` of the payroll page |
+| `Read` | `load` of the payroll page, and `importDropped` with `Import`, because it returns the page's data |
 | `Import` | `importDropped` |
 
 ## Tables
