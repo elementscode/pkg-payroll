@@ -1,3 +1,5 @@
+![The pay runs page: a drop zone for payroll files, and each pay run's provider, gross pay, taxes, net pay and the bank debit it was matched to.](.github/payroll.png)
+
 # @elements/payroll
 
 Pay runs imported from the files a person downloads from a payroll provider
@@ -7,7 +9,13 @@ pays the employees and computes the taxes, and this package records what the
 provider's file says. A provider package reads each file:
 `@elements/payroll-adp` for ADP, `@elements/payroll-gusto` for Gusto.
 
-Its page: https://elements.dev/packages/@elements/payroll
+Install [Elements](https://elements.dev), then add this package to your app:
+
+```bash Terminal
+elements install @elements/payroll
+```
+
+Or tell your agent to add `@elements/payroll` to your app.
 
 ## Integration
 
